@@ -2185,6 +2185,7 @@ _CBL_PAT_SI_ALIAS: dict[str, str | None] = {
     "BARES DEL SUR SRL":           "Bahia Blanca",
     "PATAGONIA TUCUMAN S.A.S":     "Tcm - Abasto",
     "BARRIO DAMALE S.R.L.":        "Sfe - Alto Rosario",
+    "ALICIA 1050 S.A.":            "Puerto Madero",   # Patagonia Puerto Madero
 }
 
 # Alias de sell-out (curated_mix) para que los dos Iguazú se sumen bajo el mismo
