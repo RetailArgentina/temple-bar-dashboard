@@ -677,6 +677,16 @@ _CBL_COT_FC_PAIRS_CTE = """
     )"""
 
 
+# Barril de cerveza 50 L cargado sin el prefijo "CERVEZA" (ej. "FLOW APA 50L").
+# Excluye Feriado/vermú (sus barriles van por la rama BARRIL/GRANEL) y lo que ya es lata.
+_CBL_BARRIL_50_SIN_PREFIJO = r"""(
+                  REGEXP_CONTAINS(UPPER(ci.concepto), r'\b50 ?(L|LT|LTS|LITROS)\b')
+                  AND UPPER(ci.concepto) NOT LIKE '%FERIADO%'
+                  AND UPPER(ci.concepto) NOT LIKE '%VERM%'
+                  AND UPPER(ci.concepto) NOT LIKE '%473%'
+                  AND UPPER(ci.concepto) NOT LIKE '%LATA%')"""
+
+
 def fetch_rows_contabilium(creds):
     """Trae ventas de Contabilium (temple-bar-439715) desde 2026-07-01.
     Devuelve SimpleNamespace con los mismos campos que fetch_rows()."""
@@ -705,6 +715,8 @@ def fetch_rows_contabilium(creds):
             WHEN UPPER(ci.concepto) LIKE '%BARRIL%' THEN 'BARRIL'
             -- Cerveza que no es lata = barril 50 L (Temple, Guinness, Suburbier — desde sep-2026)
             WHEN UPPER(TRIM(ci.concepto)) LIKE 'CERVEZA%' THEN 'BARRIL CERVEZA'
+            -- Barriles cargados sin la palabra CERVEZA ("FLOW APA 50L", "JUEVES 50L" — nov-2026)
+            WHEN {_CBL_BARRIL_50_SIN_PREFIJO} THEN 'BARRIL CERVEZA'
             ELSE ''
         END                                                                     AS en,
         COALESCE(ci.tipo_fc, '')                                                AS ti,
@@ -714,9 +726,10 @@ def fetch_rows_contabilium(creds):
             * IF(pf.fc_id IS NULL, ROUND(
                 CASE
                   -- Barriles de cerveza vienen casi siempre sin litros: 50 L por barril
-                  WHEN UPPER(TRIM(ci.concepto)) LIKE 'CERVEZA%'
-                   AND UPPER(ci.concepto) NOT LIKE '%473%'
-                   AND UPPER(ci.concepto) NOT LIKE '%LATA%'
+                  WHEN ((UPPER(TRIM(ci.concepto)) LIKE 'CERVEZA%'
+                         AND UPPER(ci.concepto) NOT LIKE '%473%'
+                         AND UPPER(ci.concepto) NOT LIKE '%LATA%')
+                        OR {_CBL_BARRIL_50_SIN_PREFIJO})
                    AND COALESCE(ci.litros, 0) = 0
                   THEN COALESCE(ci.cantidad, 0.0) * 50
                   ELSE COALESCE(ci.litros, 0.0)
