@@ -494,8 +494,28 @@ _OBJ_RANGES = {
 _OBJ_MIN_CLUSTERS = {
     "bosque":  {"Cadena Grupo Temple", "Distribuidor"},
     "feriado": {"Cadena Grupo Temple", "Distribuidor"},
-    "cerveza": {"Grupo Temple", "Distribuidores"},   # nombres actuales en el Excel
+    "cerveza": {"Cadena Grupo Temple", "Distribuidor"},
 }
+# El Excel de Drive nombra los clusters de Cerveza distinto que los datos; con el nombre
+# viejo el real por cluster daba 0 (el tablero compara por nombre exacto). Se canonizan
+# al cargar desde cualquier fuente. Firestore ya usa los canónicos desde 2026-12-02.
+_OBJ_CLUSTER_CANON = {
+    "Grupo Temple":   "Cadena Grupo Temple",
+    "Distribuidores": "Distribuidor",
+    "Bar / Resto":    "Bar/Resto",
+}
+
+
+def canon_obj_clusters(obj):
+    """Renombra in-place los clusters de objetivos a los nombres de los datos."""
+    for b in (obj or {}).values():
+        cl = b.get("cluster") if isinstance(b, dict) else None
+        if not cl:
+            continue
+        for old, new in _OBJ_CLUSTER_CANON.items():
+            if old in cl and new not in cl:
+                cl[new] = cl.pop(old)
+    return obj
 # Productos que deben estar sí o sí (cerveza no tiene breakdown obligatorio)
 _OBJ_MIN_PRODUCTS = {
     "bosque":  {"bosque_nativo", "bosque_alta_montana"},
@@ -539,7 +559,7 @@ def validate_objectives(obj, prev_obj=None):
 
         # Clusters mínimos (comparación case-insensitive + strip)
         cl_keys = set(b.get("cluster", {}).keys()) - {"_TOTAL"}
-        cl_keys_norm = {k.strip().lower() for k in cl_keys}
+        cl_keys_norm = {_OBJ_CLUSTER_CANON.get(k.strip(), k.strip()).lower() for k in cl_keys}
         for exp in _OBJ_MIN_CLUSTERS.get(brand, set()):
             if exp.strip().lower() not in cl_keys_norm:
                 errors.append(f"[{brand}] cluster obligatorio faltante: '{exp}' (disponibles: {sorted(cl_keys)})")
@@ -1470,6 +1490,7 @@ def main():
             except Exception:
                 pass
 
+    canon_obj_clusters(obj)
     obj_json  = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
     html = template.replace("__ROWS_JSON__",   rows_json)
@@ -1680,6 +1701,8 @@ _CBL_SI_ALIAS: dict[str, str | None] = {
     "TEMPLE ROSARIO 2":         "Rosario 2",
     "TEMPLE PICHINCHA":         "Rosario 3",
     "TEMPLE COMODORO":          "Comodoro Rivadavia",
+    # Compraba Bosque/Feriado pero quedaba con compra 0 (cluster Temple solo vía Admin) — 2026-12-02.
+    "TEMPLE LAB":               "Temple Lab",
 }
 
 _CBL_SELLIN_CUTOFF = "2026-07-01"
@@ -2157,6 +2180,11 @@ _CBL_PAT_SI_ALIAS: dict[str, str | None] = {
     # Cluster" en lugar de "Cadena Patagonia" — el alias los rescata igual.
     "PATAGONIA LANUS":             "Ba - Lanus",
     "PATAGONIA NEUQUEN":           "Neuquen",
+    # Razones sociales de franquicias Patagonia sin conectar — confirmado Darwin 2026-12-02.
+    "BRUNO HERMANOS SRL":          "Mis - Puerto Iguazu (Ambos)",
+    "BARES DEL SUR SRL":           "Bahia Blanca",
+    "PATAGONIA TUCUMAN S.A.S":     "Tcm - Abasto",
+    "BARRIO DAMALE S.R.L.":        "Sfe - Alto Rosario",
 }
 
 # Alias de sell-out (curated_mix) para que los dos Iguazú se sumen bajo el mismo

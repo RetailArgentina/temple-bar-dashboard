@@ -1450,7 +1450,8 @@ function renderBosqueFeriado(rows, rowsYoY, rowsPop) {
     const cObjRows = rows.filter(r => LATA_FA_KEYS.includes(r.fa));
     renderObjPanel('bosque',   bObjRows, 'gen-bosque-obj-panel');
     renderObjPanel('feriado',  fObjRows, 'gen-feriado-obj-panel');
-    renderObjPanel('cerveza',  cObjRows, 'gen-cerveza-obj-panel');
+    renderObjPanel('cerveza',  cObjRows, 'gen-cerveza-obj-panel',
+                   rows.filter(r => BRAND_FA_KEYS.cerveza.includes(r.fa)));
     // Igualar altura de los 3 paneles
     setTimeout(function() {
       var ids = ['gen-bosque-obj-panel','gen-feriado-obj-panel','gen-cerveza-obj-panel'];
@@ -3219,7 +3220,9 @@ function objPctHtml(real, target) {
        + `<div class="obj-bar"><div class="obj-bar-fill" style="width:${Math.min(pct,100).toFixed(1)}%;background:${c}"></div></div>`;  /*CSS*/
 }
 
-function renderObjPanel(brand, brandRows, panelId) {
+// clusterRows (opcional): filas para el real por cluster cuando difieren de las del
+// total — Cerveza: el objetivo por cluster incluye barriles 50 L, el de producto solo latas.
+function renderObjPanel(brand, brandRows, panelId, clusterRows) {
   const el = document.getElementById(panelId);
   if (!el) { console.error('[OBJ] panel element not found:', panelId); return; }
   const months = getObjMonths();
@@ -3239,9 +3242,10 @@ function renderObjPanel(brand, brandRows, panelId) {
   let totalReal = 0;
   brandRows.forEach(r => {
     actProd[r.fa] = (actProd[r.fa] || 0) + r.li;
-    actCl[r.cl]   = (actCl[r.cl]   || 0) + r.li;
+    if (!clusterRows) actCl[r.cl] = (actCl[r.cl] || 0) + r.li;
     totalReal    += r.li;
   });
+  if (clusterRows) clusterRows.forEach(r => { actCl[r.cl] = (actCl[r.cl] || 0) + r.li; });
   // Una NC puede caer en un mes distinto a la factura que la origina y dejar
   // el acumulado del período filtrado en negativo (ver cluster Distribuidor,
   // ago-2026). Nunca se muestran litros reales negativos: se pisan a 0.
@@ -5803,7 +5807,8 @@ function renderCervezaTab(rows, rowsYoY, rowsPop) {
       expBtn.textContent = next==='1' ? '−' : '+';
     });
   }
-  renderObjPanel('cerveza', lRows, 'cerveza-obj-panel');
+  renderObjPanel('cerveza', lRows, 'cerveza-obj-panel',
+                 rows.filter(r => BRAND_FA_KEYS.cerveza.includes(r.fa)));
   try { renderFrecuenciaPanel('cerveza', 'cerveza-freq-panel'); } catch(e) { console.error('[DEST] freq cerveza:', e); }
 }
 
