@@ -930,6 +930,30 @@ def save_cbl_hwm(bucket_name, hwm):
         print(f"WARN: no se pudo guardar el high-water-mark de Contabilium — {_e}", file=sys.stderr)
 
 
+def meses_con_caida(errors):
+    """Meses ('AAAA-MM') que aparecen en los errores del guardrail de integridad."""
+    return {m.group(1) for e in errors
+            for m in [re.search(r"Contabilium (\d{4}-\d{2}) cayó", e)] if m}
+
+
+def merge_cbl_hwm(hwm, cur, rebase_meses=()):
+    """Nuevo high-water-mark: el máximo entre lo guardado y lo actual, salvo en
+    rebase_meses, donde se toma el valor actual. Se usa con --force-publish: si
+    una caída se confirmó legítima (ej. comprobantes borrados en Contabilium,
+    2026-12-16), el máximo viejo tiene que bajar. Si no, el guardrail frena todas
+    las corridas siguientes por la misma caída ya aprobada."""
+    out = dict(hwm)
+    for mes, b in cur.items():
+        h = {} if mes in rebase_meses else hwm.get(mes, {})
+        out[mes] = {
+            "total": max(b["total"], h.get("total", 0.0)),
+            "cot":   max(b["cot"],   h.get("cot", 0)),
+            "li":    max(b["li"],    h.get("li", 0.0)),
+            "ce":    max(b["ce"],    h.get("ce", 0.0)),
+        }
+    return out
+
+
 def write_alert_flag(bucket_name, reason):
     """Deja una bandera visible en GCS (destileria_alert.json) para que
     app.py la muestre como banner en el tablero EN VIVO. Una falla del
@@ -1643,15 +1667,10 @@ def main():
     if args.gcs_bucket:
         upload_to_gcs(args.output, args.gcs_bucket, html_content=html)
         try:
-            _hwm = load_cbl_hwm(args.gcs_bucket)
-            for _mes, _b in _monthly_from_raw(raw_cbl).items():
-                _h = _hwm.get(_mes, {})
-                _hwm[_mes] = {
-                    "total": max(_b["total"], _h.get("total", 0.0)),
-                    "cot":   max(_b["cot"],   _h.get("cot", 0)),
-                    "li":    max(_b["li"],    _h.get("li", 0.0)),
-                    "ce":    max(_b["ce"],    _h.get("ce", 0.0)),
-                }
+            _rebase = meses_con_caida(_cbl_errors) if args.force_publish else set()
+            if _rebase:
+                print(f"[{ts()}] --force-publish: máximo histórico rebajado a los valores actuales en {', '.join(sorted(_rebase))}")
+            _hwm = merge_cbl_hwm(load_cbl_hwm(args.gcs_bucket), _monthly_from_raw(raw_cbl), _rebase)
             save_cbl_hwm(args.gcs_bucket, _hwm)
             if not _cbl_skip_note:
                 clear_alert_flag(args.gcs_bucket)
