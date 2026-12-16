@@ -92,8 +92,11 @@ def parse_datetime(s):
     return s[:19].replace("T", " ")
 
 # ── Paginado comprobantes ─────────────────────────────────────────────────────
-def get_comprobantes_list(token, fecha_desde, fecha_hasta):
-    items, page = [], 1
+def get_comprobantes_list(token, fecha_desde, fecha_hasta, con_estado=False):
+    """Lista de comprobantes del período. Con con_estado=True devuelve también si
+    el listado vino completo (todas las páginas). Un listado cortado por un error
+    de la API no sirve para decidir qué comprobantes se borraron."""
+    items, page, total = [], 1, None
     while True:
         data = api_get(token, "/api/comprobantes/search", {
             "filtro": "", "fechaDesde": fecha_desde,
@@ -101,11 +104,53 @@ def get_comprobantes_list(token, fecha_desde, fecha_hasta):
         })
         if not data or not data.get("Items"):
             break
+        total = data.get("TotalItems", 0)
         items.extend(data["Items"])
-        if len(items) >= data.get("TotalItems", 0):
+        if len(items) >= total:
             break
         page += 1
-    return items
+    completo = total is not None and len(items) >= total
+    return (items, completo) if con_estado else items
+
+def api_existe(token, path, retries=3):
+    """True si existe, False si la API responde 404, None si no se pudo saber."""
+    for attempt in range(retries):
+        try:
+            r = requests.get(f"{BASE}{path}", headers={"Authorization": f"Bearer {token}"},
+                             verify=False, timeout=30)
+            if r.ok:
+                return True
+            if r.status_code == 404:
+                return False
+            return None
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+            time.sleep(10 * (attempt + 1))
+    return None
+
+# ── Reconciliación BQ vs listado de la API ────────────────────────────────────
+# El incremental salteaba todo comprobante que ya estuviera en BQ. Una factura que
+# entraba como borrador (Numero 0002-00000000, sin CAE) quedaba así para siempre
+# aunque después la autorizaran, y un comprobante borrado en Contabilium seguía
+# sumando litros (revalidación 2026-12-16: 250 de 265 "sin CAE" de BQ ya estaban
+# autorizados en Contabilium; 2 facturas y 4 COT borradas seguían en BQ).
+MAX_BORRADOS_POR_CORRIDA = 25
+
+def ids_a_refrescar(lista_api, estado_bq):
+    """Ids no-COT que ya están en BQ pero cambiaron en Contabilium: en BQ no
+    tienen CAE y en la API sí, o cambió el número (borrador -> factura emitida).
+    estado_bq: {id: (numero, cae)}."""
+    out = set()
+    for c in lista_api:
+        if c.get("TipoFc") == "COT" or c["Id"] not in estado_bq:
+            continue
+        numero_bq, cae_bq = estado_bq[c["Id"]]
+        if (not cae_bq and c.get("Cae")) or (c.get("Numero") and c.get("Numero") != numero_bq):
+            out.add(c["Id"])
+    return out
+
+def candidatos_borrado(lista_api, estado_bq):
+    """Ids que están en BQ para el período pero no en el listado de la API."""
+    return set(estado_bq) - {c["Id"] for c in lista_api}
 
 # ── BQ insert ─────────────────────────────────────────────────────────────────
 def bq_insert(tabla, rows):
@@ -161,23 +206,49 @@ def sync(fecha_desde, fecha_hasta, modo="incremental"):
 
     token = get_token()
 
-    lista = get_comprobantes_list(token, fecha_desde, fecha_hasta)
+    lista, listado_completo = get_comprobantes_list(token, fecha_desde, fecha_hasta, con_estado=True)
     lista = [c for c in lista if c.get("TipoFc") in TIPOS_VALIDOS]
     print(f"Comprobantes a procesar: {len(lista)}")
 
-    # En modo incremental, saltar los ya cargados
-    ids_existentes = set()
-    if modo == "incremental" and lista:
+    # Estado actual en BQ del período: {id: (numero, cae)}
+    estado_bq = {}
+    try:
         q = f"""
-            SELECT DISTINCT id_comprobante
+            SELECT id_comprobante, ANY_VALUE(numero) numero, ANY_VALUE(cae) cae
             FROM `{PROJECT}.{DATASET}.comprobantes`
             WHERE fecha_emision BETWEEN '{fecha_desde}' AND '{fecha_hasta}'
+            GROUP BY id_comprobante
         """
-        try:
-            ids_existentes = {row.id_comprobante for row in BQ.query(q).result()}
-            print(f"Ya en BQ: {len(ids_existentes)} — fetcheando solo los nuevos")
-        except Exception as e:
-            print(f"  No se pudo consultar BQ: {e}")
+        estado_bq = {row.id_comprobante: (row.numero, row.cae) for row in BQ.query(q).result()}
+    except Exception as e:
+        print(f"  No se pudo consultar BQ: {e}")
+
+    # Comprobantes borrados en Contabilium que siguen en BQ. Solo con un listado
+    # completo, confirmando cada uno con un 404 de la API, y con un tope: si de
+    # golpe faltan muchos es más probable un problema de la API que borrados reales.
+    if estado_bq and listado_completo:
+        faltan = candidatos_borrado(lista, estado_bq)
+        if len(faltan) > MAX_BORRADOS_POR_CORRIDA:
+            print(f"  [WARN] {len(faltan)} comprobantes de BQ no aparecen en la API "
+                  f"(tope {MAX_BORRADOS_POR_CORRIDA}): no se borra nada, revisar a mano")
+        elif faltan:
+            borrar = [i for i in sorted(faltan) if api_existe(token, f"/api/comprobantes/{i}") is False]
+            if borrar:
+                ids_str = ",".join(str(x) for x in borrar)
+                BQ.query(f"DELETE FROM `{PROJECT}.{DATASET}.comprobantes_items` WHERE id_comprobante IN ({ids_str})").result()
+                BQ.query(f"DELETE FROM `{PROJECT}.{DATASET}.comprobantes` WHERE id_comprobante IN ({ids_str})").result()
+                print(f"  Borrados en Contabilium, quitados de BQ: {ids_str}")
+    elif estado_bq and not listado_completo:
+        print("  [WARN] Listado de la API incompleto: no se revisan comprobantes borrados")
+
+    # En modo incremental, saltar los ya cargados salvo los que cambiaron
+    ids_existentes = set()
+    if modo == "incremental" and lista:
+        ids_existentes = set(estado_bq)
+        cambiados = ids_a_refrescar(lista, estado_bq)
+        ids_existentes -= cambiados
+        print(f"Ya en BQ: {len(estado_bq)} — fetcheando los nuevos y {len(cambiados)} "
+              f"que cambiaron en Contabilium (borrador autorizado / número nuevo)")
 
     # Los COT (cotizaciones) son mutables en Contabilium: a diferencia de las
     # facturas (con CAE, inmutables), se pueden seguir editando después de
