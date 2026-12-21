@@ -7,9 +7,9 @@ import json
 import os
 import re
 import shutil
-import subprocess
 
 import pytest
+from tests.helpers_js import ejecutar_node, funcion
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="requiere Node")
 
@@ -20,17 +20,13 @@ FUNCS = ["cierresMarcasPermitidas", "renderCierres"]
 def run_dom_js(setup, expr, tmp_path):
     with open(TEMPLATE, encoding="utf-8") as f:
         html = f.read()
-    fuentes = []
-    for nombre in FUNCS:
-        m = re.search(r"^function " + nombre + r"\(.*?^\}\n", html, re.S | re.M)
-        assert m, f"no se encontró {nombre} en la plantilla"
-        fuentes.append(m.group(0))
+    fuentes = [funcion(html, n) for n in FUNCS]
     dom = ("const window={};const _els={};const document={getElementById:id=>_els[id]||(_els[id]="
            "{id,style:{},innerHTML:'',textContent:'',value:''})};\n")
     script = tmp_path / "dom.js"
     script.write_text(dom + setup + "\n" + "\n".join(fuentes)
                       + "\nrenderCierres();\nconsole.log(JSON.stringify(" + expr + "));", encoding="utf-8")
-    out = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, encoding="utf-8")
+    out = ejecutar_node(script)
     return json.loads(out.stdout)
 
 

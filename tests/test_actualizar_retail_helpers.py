@@ -308,22 +308,6 @@ def test_compute_preset_meses_todo_spans_all():
 # inject_ipc / fetch_ipc_data — pestaña Finanzas
 # ---------------------------------------------------------------------------
 
-def test_inject_ipc_reemplaza_marcador_con_json():
-    from actualizar_retail import inject_ipc
-    html = inject_ipc("const IPC = __IPC_JSON__;", {"base": "2026-08", "general": {"2026-08": 1.5}})
-    assert html == 'const IPC = {"base":"2026-08","general":{"2026-08":1.5}};'
-
-
-def test_inject_ipc_sin_datos_inyecta_null():
-    from actualizar_retail import inject_ipc
-    assert inject_ipc("const IPC = __IPC_JSON__;", None) == "const IPC = null;"
-
-
-def test_inject_ipc_sin_marcador_no_cambia_html():
-    from actualizar_retail import inject_ipc
-    assert inject_ipc("<p>sin marcador</p>", {"base": "2026-08"}) == "<p>sin marcador</p>"
-
-
 def test_plantilla_dashboard_tiene_marcador_ipc():
     import os
     with open(os.path.join("templates", "dashboard.html"), encoding="utf-8") as f:
@@ -365,18 +349,6 @@ def test_fetch_ultima_venta_local_devuelve_marca_local_y_fecha_iso():
     filas = [SimpleNamespace(m="Temple", l="GUEMES", u=dt.date(2026, 9, 27))]
     client = SimpleNamespace(query=lambda q: SimpleNamespace(result=lambda: filas))
     assert fetch_ultima_venta_local(client) == [{"m": "Temple", "l": "GUEMES", "u": "2026-09-27"}]
-
-
-def test_inject_ultima_venta_reemplaza_marcador():
-    from actualizar_retail import inject_ultima_venta
-    html = inject_ultima_venta("const ULTIMA_VENTA = __ULTIMA_VENTA_JSON__;",
-                               [{"m": "Temple", "l": "A", "u": "2026-09-27"}])
-    assert html == 'const ULTIMA_VENTA = [{"m":"Temple","l":"A","u":"2026-09-27"}];'
-
-
-def test_inject_ultima_venta_sin_datos_inyecta_null():
-    from actualizar_retail import inject_ultima_venta
-    assert inject_ultima_venta("const ULTIMA_VENTA = __ULTIMA_VENTA_JSON__;", None) == "const ULTIMA_VENTA = null;"
 
 
 def test_plantilla_dashboard_tiene_marcador_ultima_venta():

@@ -7,9 +7,11 @@ import json
 import os
 import re
 import shutil
-import subprocess
 
 import pytest
+from tests.helpers_js import bloque, ejecutar_node
+
+from locales_cerrados import CERRADOS
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="requiere Node")
 
@@ -17,9 +19,7 @@ TEMPLATE = os.path.join(os.path.dirname(__file__), "..", "templates", "dashboard
 
 
 def _bloque(html, nombre):
-    m = re.search(r"/\* " + nombre + r":START.*?\*/(.*?)/\* " + nombre + r":END \*/", html, re.S)
-    assert m, f"no se encontró el bloque {nombre} en la plantilla"
-    return m.group(1)
+    return bloque(html, nombre).replace("__CERRADOS_JSON__", json.dumps(CERRADOS))
 
 
 def run_js(expr, tmp_path, extra=""):
@@ -28,7 +28,7 @@ def run_js(expr, tmp_path, extra=""):
     script = tmp_path / "exc.js"
     script.write_text(_bloque(html, "FINANZAS_CORE") + _bloque(html, "EXCEPCIONES_CORE") + extra
                       + "\nconsole.log(JSON.stringify(" + expr + "));", encoding="utf-8")
-    out = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, encoding="utf-8")
+    out = ejecutar_node(script)
     return json.loads(out.stdout)
 
 
@@ -135,7 +135,7 @@ def test_build_excepciones_pinta_filas_filtra_marca_y_avisa_sin_ultima_venta(tmp
                       + datos + 'const STATE={marca:"Patagonia"};buildExcepciones(new Date(2026,8,29));'
                       + "console.log(JSON.stringify([_els.excTable.innerHTML,_els.excSub.textContent]));",
                       encoding="utf-8")
-    out = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, encoding="utf-8")
+    out = ejecutar_node(script)
     tabla, sub = json.loads(out.stdout)
     assert "WTC" in tabla and "LELOIR" not in tabla
     assert "sin datos de última venta" in sub.lower()
@@ -206,7 +206,7 @@ def _run_build_calidad(tmp_path, ultima_venta_js):
                       + f"const ULTIMA_VENTA={ultima_venta_js};buildCalidadDatos(new Date(2026,8,29));"
                       + "console.log(JSON.stringify([_els.dataBadge.className,_els.dataBadge.title,"
                       + "_els.dataBadgeTxt.textContent]));", encoding="utf-8")
-    out = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, encoding="utf-8")
+    out = ejecutar_node(script)
     return json.loads(out.stdout)
 
 

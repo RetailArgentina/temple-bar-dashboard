@@ -1,0 +1,37 @@
+name: Tests
+
+# Corre la suite de pytest en cada push y pull request. Es un workflow APARTE del pipeline de
+# producción (actualizar-pipeline.yml): un test roto avisa, pero nunca frena la actualización diaria.
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements_job.txt
+
+      # Node: los tests del tablero corren el JavaScript de las plantillas
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt -r requirements_job.txt pytest
+
+      - name: Correr tests
+        run: python -X utf8 -m pytest tests -q -p no:cacheprovider

@@ -3,9 +3,9 @@ import json
 import os
 import re
 import shutil
-import subprocess
 
 import pytest
+from tests.helpers_js import ejecutar_node, funcion
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="requiere Node")
 
@@ -17,17 +17,13 @@ def run_dom_js(funciones, setup, expr, tmp_path):
     """Igual que tests/test_finanzas_js.run_dom_js pero sobre producto_preview.html."""
     with open(TEMPLATE, encoding="utf-8") as f:
         html = f.read()
-    fuentes = []
-    for nombre in funciones:
-        m = re.search(r"^function " + nombre + r"\(.*?^\}\n", html, re.S | re.M)
-        assert m, f"no se encontró {nombre} en la plantilla"
-        fuentes.append(m.group(0))
+    fuentes = [funcion(html, n) for n in funciones]
     dom = ("const _els={};const document={getElementById:id=>_els[id]||(_els[id]="
            "{id,style:{},innerHTML:'',textContent:''})};\n")
     script = tmp_path / "dom.js"
     script.write_text(dom + "\n".join(fuentes) + "\n" + setup
                       + "\nconsole.log(JSON.stringify(" + expr + "));", encoding="utf-8")
-    out = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, encoding="utf-8")
+    out = ejecutar_node(script)
     return json.loads(out.stdout)
 
 

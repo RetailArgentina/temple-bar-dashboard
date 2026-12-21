@@ -242,3 +242,101 @@ def leer_carga(client):
 def leer_cotizaciones(client):
     q = f"SELECT FORMAT_DATE('%Y-%m', mes) AS mes, ars_por_uyu FROM `{TABLA_TC}`"
     return {r.mes: float(r.ars_por_uyu) for r in client.query(q).result()}
+
+
+# ── Paso WTC del tablero retail (movido desde actualizar_retail.py) ──────────
+
+def _mes_anterior(mes):
+    y, m = int(mes[:4]), int(mes[5:])
+    return f"{y-1}-12" if m == 1 else f"{y}-{m-1:02d}"
+
+
+def incorporar_wtc(wtc_data, mensual_rows, local_mensual_rows, locales_obj_data, loc_count_by_mes, hoy):
+    """Suma WTC (Uruguay, carga manual mensual convertida a ARS) a Patagonia. Pura: no muta.
+    wtc_data = {"filas": wtc.leer_carga(), "cotizaciones": wtc.leer_cotizaciones()} o None si falló.
+    Solo suma meses que ya están en MENSUAL (no crea meses: correría el "mes actual").
+    Devuelve (mensual, local_mensual, locales_obj, loc_count, wtc_info)."""
+    import copy
+    mensual = copy.deepcopy(mensual_rows)
+    local_mensual = copy.deepcopy(local_mensual_rows)
+    locales_obj = copy.deepcopy(locales_obj_data)
+    loc_count = copy.deepcopy(loc_count_by_mes)
+    mes_actual = f"{hoy.year:04d}-{hoy.month:02d}"
+    ultimo_cerrado = _mes_anterior(mes_actual)
+    cargados = {f["mes"] for f in (wtc_data or {}).get("filas", [])}
+    info = {"error": wtc_data is None, "meses": [], "sin_cotizacion": [],
+            "ultimo_cerrado": ultimo_cerrado, "mes_actual": mes_actual,
+            "falta_ultimo_cerrado": ultimo_cerrado not in cargados,
+            "falta_mes_actual": mes_actual not in cargados}
+    if not wtc_data:
+        return mensual, local_mensual, locales_obj, loc_count, info
+
+    meses_mensual = {r["mes"] for r in mensual}
+    cotiz = wtc_data.get("cotizaciones", {})
+    wtc_obj = next((e for e in locales_obj if e["b"] == "P" and e["l"].strip().upper() == "WTC"), None)
+    for f in sorted(wtc_data.get("filas", []), key=lambda x: x["mes"]):
+        mes = f["mes"]
+        if mes not in meses_mensual:
+            continue
+        if not cotiz.get(mes):
+            info["sin_cotizacion"].append(mes)
+            continue
+        fac_M = f["facturacion_uyu"] * cotiz[mes] / 1e6
+        ordenes = int(f["ordenes"])
+        pat = next((r for r in mensual if r["mes"] == mes and r["m"] == "Patagonia"), None)
+        if pat is None:
+            pat = {"mes": mes, "m": "Patagonia", "fac": 0, "ord": 0, "tick": 0}
+            mensual.append(pat)
+        ord_ar = pat["ord"]
+        if ord_ar + ordenes > 0:
+            pat["tick"] = round((pat["tick"] * ord_ar + fac_M * 1e6) / (ord_ar + ordenes))
+        pat["fac"] = round(pat["fac"] + fac_M)
+        pat["ord"] = ord_ar + ordenes
+        local_mensual.append({"mes": mes, "m": "Patagonia", "l": "WTC", "fac": round(fac_M, 3), "ord": ordenes})
+        if wtc_obj and mes in wtc_obj["d"]:
+            wtc_obj["d"][mes][0] = round(fac_M, 1)
+            wtc_obj["d"][mes][2] = ordenes
+        if mes in loc_count:
+            loc_count[mes]["P"] = loc_count[mes].get("P", 0) + 1
+        info["meses"].append(mes)
+    mensual.sort(key=lambda r: (r["mes"], r["m"]))
+    return mensual, local_mensual, locales_obj, loc_count, info
+
+
+def descontar_obj_wtc_sin_carga(objetivos, locales_obj, wtc_info):
+    """Saca el objetivo de WTC del de Patagonia en los meses hasta el actual en que WTC no se sumó
+    al real (sin carga, sin cotización o carga ilegible): si no, el real sin WTC se compara contra
+    un objetivo que lo incluye. Los meses futuros no se tocan (la proyección anual los usa).
+    Pura: devuelve (objetivos, {mes: objetivo de WTC descontado en $M})."""
+    import copy
+    objs = copy.deepcopy(objetivos)
+    descontado = {}
+    wtc_obj = next((e for e in locales_obj if e["b"] == "P" and e["l"].strip().upper() == "WTC"), None)
+    if not wtc_obj:
+        return objs, descontado
+    sumados = set(wtc_info.get("meses", []))
+    for mes, v in sorted(wtc_obj["d"].items()):
+        obj_M, obj_ord = v[1], v[3]
+        if mes > wtc_info["mes_actual"] or mes in sumados or not obj_M > 0:
+            continue
+        pat = objs.get("Patagonia", {}).get(mes)
+        if not pat:
+            continue
+        pat["obj_fac"] = max(0, pat["obj_fac"] - round(obj_M))
+        pat["obj_ord"] = max(0, pat["obj_ord"] - int(obj_ord))
+        descontado[mes] = obj_M
+    return objs, descontado
+
+
+def aplicar_wtc(wtc_data, mensual_rows, local_mensual_rows, locales_obj_data, loc_count_by_mes,
+                objetivos, hoy):
+    """Todo el paso WTC en un orden fijo: primero se suma al real (incorporar_wtc) y recién con
+    eso se descuenta el objetivo de los meses sin carga (descontar_obj_wtc_sin_carga necesita
+    el wtc_info y el locales_obj que devuelve el primero). Pura: no muta lo que recibe.
+    Devuelve dict con mensual, local_mensual, locales_obj, loc_count, objetivos e info
+    (info["obj_descontado"] = {mes: objetivo de WTC descontado en $M})."""
+    mensual, local_mensual, locales_obj, loc_count, info = incorporar_wtc(
+        wtc_data, mensual_rows, local_mensual_rows, locales_obj_data, loc_count_by_mes, hoy)
+    objs, info["obj_descontado"] = descontar_obj_wtc_sin_carga(objetivos, locales_obj, info)
+    return {"mensual": mensual, "local_mensual": local_mensual, "locales_obj": locales_obj,
+            "loc_count": loc_count, "objetivos": objs, "info": info}

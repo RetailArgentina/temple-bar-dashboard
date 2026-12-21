@@ -282,7 +282,7 @@ def test_leer_cotizaciones_devuelve_float_por_mes():
 
 import copy
 
-from actualizar_retail import incorporar_wtc
+from wtc import incorporar_wtc
 
 MENSUAL = [
     {"mes": "2026-08", "m": "Patagonia", "fac": 1000, "ord": 10000, "tick": 100000},
@@ -394,16 +394,6 @@ import json
 import actualizar_retail
 
 
-def test_inject_wtc_info_reemplaza_marcador():
-    info = {"error": False, "meses": ["2026-09"]}
-    html = actualizar_retail.inject_wtc_info("const WTC_INFO = __WTC_INFO_JSON__;", info)
-    assert json.loads(html.split("= ", 1)[1].rstrip(";")) == info
-
-
-def test_inject_wtc_info_sin_marcador_no_cambia():
-    assert actualizar_retail.inject_wtc_info("<html>", {"x": 1}) == "<html>"
-
-
 def test_fetch_wtc_actualiza_tc_y_lee_tablas(monkeypatch):
     orden = []
     monkeypatch.setattr(wtc, "actualizar_tipo_cambio_uyu", lambda c, hoy=None, log=print: orden.append("tc"))
@@ -430,7 +420,7 @@ def test_actualizar_tc_mes_en_curso_sin_publicar_no_es_warn(monkeypatch):
 
 
 # ── Objetivo de WTC fuera de Patagonia mientras no esté cargado ─────────────
-from actualizar_retail import descontar_obj_wtc_sin_carga
+from wtc import descontar_obj_wtc_sin_carga
 
 OBJ = {"Patagonia": {m: {"obj_fac": 1000, "obj_ord": 50000} for m in ("2026-08", "2026-09", "2026-10", "2026-12")},
        "Temple": {"2026-10": {"obj_fac": 400, "obj_ord": 9000}}}

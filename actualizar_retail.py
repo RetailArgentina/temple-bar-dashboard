@@ -647,33 +647,6 @@ def build_mtd(rows):
                      for r in rows]}
 
 
-def inject_mtd(html, mtd):
-    """Reemplaza __MTD_JSON__ (null = sin mes parcial o consulta fallida)."""
-    if '__MTD_JSON__' not in html:
-        return html
-    html = html.replace('__MTD_JSON__', json.dumps(mtd, separators=(',', ':')))
-    print(f"  ✓ MTD inyectado ({'día ' + str(mtd['dia']) if mtd else 'sin mes parcial'})")
-    return html
-
-
-def inject_ultima_venta(html, rows):
-    """Reemplaza __ULTIMA_VENTA_JSON__ (null si la consulta falló: la regla no se evalúa)."""
-    if '__ULTIMA_VENTA_JSON__' not in html:
-        return html
-    html = html.replace('__ULTIMA_VENTA_JSON__', json.dumps(rows, separators=(',', ':')))
-    print(f"  ✓ ULTIMA_VENTA inyectado ({len(rows) if rows is not None else 'sin datos'})")
-    return html
-
-
-def inject_ipc(html, ipc_data):
-    """Reemplaza __IPC_JSON__ por el payload IPC (o null si no hay datos)."""
-    if '__IPC_JSON__' not in html:
-        return html
-    html = html.replace('__IPC_JSON__', json.dumps(ipc_data, separators=(',', ':')))
-    print(f"  ✓ IPC inyectado ({'base ' + ipc_data['base'] if ipc_data else 'sin datos'})")
-    return html
-
-
 def fetch_wtc(client, hoy=None):
     # WTC (Uruguay): primero completa el tipo de cambio BCRA (nunca lanza), después lee la carga
     # manual y las cotizaciones. Si la lectura falla, _safe devuelve None y el tablero sale sin WTC.
@@ -684,13 +657,6 @@ def fetch_wtc(client, hoy=None):
     cotizaciones = wtc.leer_cotizaciones(client)
     print(f"  ✓ WTC: {len(filas)} meses cargados, {len(cotizaciones)} cotizaciones")
     return {"filas": filas, "cotizaciones": cotizaciones}
-
-
-def inject_wtc_info(html, info):
-    """Reemplaza __WTC_INFO_JSON__ (nota y avisos de WTC en Ventas y Finanzas)."""
-    if '__WTC_INFO_JSON__' not in html:
-        return html
-    return html.replace('__WTC_INFO_JSON__', json.dumps(info, separators=(',', ':')))
 
 
 def fetch_turnos_data(client):
@@ -904,81 +870,6 @@ def compute_preset_meses(mensual_rows):
         "ultimos_6m":   [last6[0], latest],
         "ytd":          [ytd[0] if ytd else latest[:4]+"-01", latest],
     }
-
-def incorporar_wtc(wtc_data, mensual_rows, local_mensual_rows, locales_obj_data, loc_count_by_mes, hoy):
-    """Suma WTC (Uruguay, carga manual mensual convertida a ARS) a Patagonia. Pura: no muta.
-    wtc_data = {"filas": wtc.leer_carga(), "cotizaciones": wtc.leer_cotizaciones()} o None si falló.
-    Solo suma meses que ya están en MENSUAL (no crea meses: correría el "mes actual").
-    Devuelve (mensual, local_mensual, locales_obj, loc_count, wtc_info)."""
-    import copy
-    mensual = copy.deepcopy(mensual_rows)
-    local_mensual = copy.deepcopy(local_mensual_rows)
-    locales_obj = copy.deepcopy(locales_obj_data)
-    loc_count = copy.deepcopy(loc_count_by_mes)
-    mes_actual = f"{hoy.year:04d}-{hoy.month:02d}"
-    ultimo_cerrado = _prev_month(mes_actual)
-    cargados = {f["mes"] for f in (wtc_data or {}).get("filas", [])}
-    info = {"error": wtc_data is None, "meses": [], "sin_cotizacion": [],
-            "ultimo_cerrado": ultimo_cerrado, "mes_actual": mes_actual,
-            "falta_ultimo_cerrado": ultimo_cerrado not in cargados,
-            "falta_mes_actual": mes_actual not in cargados}
-    if not wtc_data:
-        return mensual, local_mensual, locales_obj, loc_count, info
-
-    meses_mensual = {r["mes"] for r in mensual}
-    cotiz = wtc_data.get("cotizaciones", {})
-    wtc_obj = next((e for e in locales_obj if e["b"] == "P" and e["l"].strip().upper() == "WTC"), None)
-    for f in sorted(wtc_data.get("filas", []), key=lambda x: x["mes"]):
-        mes = f["mes"]
-        if mes not in meses_mensual:
-            continue
-        if not cotiz.get(mes):
-            info["sin_cotizacion"].append(mes)
-            continue
-        fac_M = f["facturacion_uyu"] * cotiz[mes] / 1e6
-        ordenes = int(f["ordenes"])
-        pat = next((r for r in mensual if r["mes"] == mes and r["m"] == "Patagonia"), None)
-        if pat is None:
-            pat = {"mes": mes, "m": "Patagonia", "fac": 0, "ord": 0, "tick": 0}
-            mensual.append(pat)
-        ord_ar = pat["ord"]
-        if ord_ar + ordenes > 0:
-            pat["tick"] = round((pat["tick"] * ord_ar + fac_M * 1e6) / (ord_ar + ordenes))
-        pat["fac"] = round(pat["fac"] + fac_M)
-        pat["ord"] = ord_ar + ordenes
-        local_mensual.append({"mes": mes, "m": "Patagonia", "l": "WTC", "fac": round(fac_M, 3), "ord": ordenes})
-        if wtc_obj and mes in wtc_obj["d"]:
-            wtc_obj["d"][mes][0] = round(fac_M, 1)
-            wtc_obj["d"][mes][2] = ordenes
-        if mes in loc_count:
-            loc_count[mes]["P"] = loc_count[mes].get("P", 0) + 1
-        info["meses"].append(mes)
-    mensual.sort(key=lambda r: (r["mes"], r["m"]))
-    return mensual, local_mensual, locales_obj, loc_count, info
-
-def descontar_obj_wtc_sin_carga(objetivos, locales_obj, wtc_info):
-    """Saca el objetivo de WTC del de Patagonia en los meses hasta el actual en que WTC no se sumó
-    al real (sin carga, sin cotización o carga ilegible): si no, el real sin WTC se compara contra
-    un objetivo que lo incluye. Los meses futuros no se tocan (la proyección anual los usa).
-    Pura: devuelve (objetivos, {mes: objetivo de WTC descontado en $M})."""
-    import copy
-    objs = copy.deepcopy(objetivos)
-    descontado = {}
-    wtc_obj = next((e for e in locales_obj if e["b"] == "P" and e["l"].strip().upper() == "WTC"), None)
-    if not wtc_obj:
-        return objs, descontado
-    sumados = set(wtc_info.get("meses", []))
-    for mes, v in sorted(wtc_obj["d"].items()):
-        obj_M, obj_ord = v[1], v[3]
-        if mes > wtc_info["mes_actual"] or mes in sumados or not obj_M > 0:
-            continue
-        pat = objs.get("Patagonia", {}).get(mes)
-        if not pat:
-            continue
-        pat["obj_fac"] = max(0, pat["obj_fac"] - round(obj_M))
-        pat["obj_ord"] = max(0, pat["obj_ord"] - int(obj_ord))
-        descontado[mes] = obj_M
-    return objs, descontado
 
 ## ─────────────────────────────────────────────────────────────────────────────
 
@@ -1321,193 +1212,43 @@ def fetch_producto_data(client, desde, hasta):
     }
 
 
-def generate_html_from_file(data, output_path, gcs_bucket='',
-                             mensual_rows=None, turnos_rows=None,
-                             canal_rows=None, top10_data=None,
-                             pd_data=None, preset_meses=None,
-                             objetivos_data=None, royalty_data=None,
-                             locales_obj_data=None,
-                             loc_count_by_mes=None,
-                             dias_data=None,
-                             producto_data=None,
-                             local_mensual_rows=None,
-                             ipc_data=None,
-                             ultima_venta_rows=None,
-                             wtc_info=None,
-                             mtd=None):
-    """Generate the dashboard HTML by reading the template.
+def _generar_insights(data, ipc_data):
+    """Insights del tablero (datos BQ + IPC INDEC). Si fallan devuelve un aviso en su lugar:
+    un insight roto no debe cortar la publicacion del tablero."""
+    fecha = datetime.now().strftime("%d %b %Y").lstrip("0")  # ej. "11 Apr 2026"
+    print("  Generating contextual insights (BQ data + IPC INDEC)...")
+    try:
+        eco_ctx = contexto_con_ipc(load_economic_context(), ipc_data)
+        insights = generate_insights(data.get('ventas', []), eco_ctx)
+        html = render_insights_html(insights)
+        print(f"  ✓ {len(insights)} insights injected ({fecha})")
+    except Exception as exc:
+        print(f"  WARN Insights generation failed: {exc} — using placeholder.")
+        html = '<div class="ic" style="background:#161b22;border:1px solid #30363d"><div class="it" style="color:#8b949e">⚠️ Insights temporalmente no disponibles</div><div class="ib">Los insights contextuales no pudieron generarse en este ciclo. Se actualizarán en la próxima ejecución.</div></div>'
+    return html, fecha
 
-    Template resolution order:
-    1. Local file next to the script (local execution)
-    2. Download from GCS (Cloud Run execution, when local file not found)
 
-    Injections performed:
-      - __INSIGHTS_HTML__    → insights generados dinámicamente (insights_generator.py)
-      - __INSIGHTS_DATE__    → fecha de generación
-      - __MENSUAL_JSON__     → array mensual agregado (28 meses)
-      - __TURNOS_JSON__      → array de turnos por marca
-      - __CANAL_JSON__       → array canal últimos 6m
-      - __TOP10_JSON__       → array top-10 locales por período
-      - __PD_JSON__          → objeto PD con rangos de meses dinámicos
-      - __STATE_FROM_MES__   → primer mes disponible en MENSUAL
-      - __STATE_TO_MES__     → último mes disponible en MENSUAL
-      - __PRESET_MESES_JSON__ → objeto presetMeses con rangos
-      - __LATEST_MES__       → último mes (para relevantMonths)
-      - __SNAPSHOT_DATE__    → fecha de generación del snapshot
-    """
-    import re
+def generate_html_from_file(datos, output_path, ahora=None):
+    """Lee templates/dashboard.html, la rellena con armado_tablero.armar_html(datos) y escribe
+    el HTML final. `datos` es el paquete que arma main (claves en armado_tablero._PRODUCTORES)."""
+    from armado_tablero import armar_html
+    from temple_theme import apply_theme
 
-    # Correct template: templates/dashboard.html
     local_template = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates', 'dashboard.html')
-
-    if os.path.exists(local_template):
-        print(f"  Using local template: {local_template}")
-        with open(local_template, 'r', encoding='utf-8') as f:
-            html_template = f.read()
-    else:
+    if not os.path.exists(local_template):
         print(f"Error: Template file not found at {local_template}.")
         return False
+    print(f"  Using local template: {local_template}")
+    with open(local_template, 'r', encoding='utf-8') as f:
+        html_template = f.read()
 
-    html = html_template
-
-    # ── Inyección de RAW_DATA (si existe el placeholder en el template) ──
-    json_data = json.dumps(data, separators=(',', ':'))
-    if 'const RAW_DATA =' in html:
-        pattern = r'const RAW_DATA = .*?;'
-        html = re.sub(pattern, f'const RAW_DATA = {json_data};', html, flags=re.DOTALL)
-        print("  OK RAW_DATA injected")
-
-    # ── Inyección de Insights dinámicos ──────────────────────────────────
-    if '__INSIGHTS_HTML__' in html:
-        print("  Generating contextual insights (BQ data + IPC INDEC)...")
-        try:
-            eco_ctx = contexto_con_ipc(load_economic_context(), ipc_data)
-            insights = generate_insights(data.get('ventas', []), eco_ctx)
-            insights_html = render_insights_html(insights)
-            insights_date = datetime.now().strftime("%d %b %Y").lstrip("0")  # e.g. "11 Apr 2026"
-        except Exception as exc:
-            print(f"  WARN Insights generation failed: {exc} — using placeholder.")
-            insights_html = '<div class="ic" style="background:#161b22;border:1px solid #30363d"><div class="it" style="color:#8b949e">⚠️ Insights temporalmente no disponibles</div><div class="ib">Los insights contextuales no pudieron generarse en este ciclo. Se actualizarán en la próxima ejecución.</div></div>'
-            insights_date = datetime.now().strftime("%d %b %Y").lstrip("0")
-
-        html = html.replace('__INSIGHTS_HTML__', insights_html)
-        html = html.replace('__INSIGHTS_DATE__', insights_date)
-        print(f"  ✓ {len(insights)} insights injected ({insights_date})")
-    else:
-        print("  ℹ Template does not have __INSIGHTS_HTML__ placeholder — skipping insights injection.")
-
-    # ── Inyección del badge de frescura de datos en el header ─────────────
-    if '__LAST_DATA_DATE__' in html:
-        ventas = data.get('ventas', [])
-        if ventas:
-            last_data_dt = max(datetime.strptime(r['d'], '%Y-%m-%d').date() for r in ventas)
-        else:
-            last_data_dt = datetime.now().date()
-
-        days_stale = (datetime.now().date() - last_data_dt).days
-
-        MESES_ES = {1:"Ene",2:"Feb",3:"Mar",4:"Abr",5:"May",6:"Jun",
-                    7:"Jul",8:"Ago",9:"Sep",10:"Oct",11:"Nov",12:"Dic"}
-        last_data_label = f"{last_data_dt.day} {MESES_ES[last_data_dt.month]} {last_data_dt.year}"
-
-        if days_stale <= 1:
-            stale_label = "actualizado hoy"
-            badge_class = "data-badge-fresh"
-        elif days_stale <= 3:
-            stale_label = f"hace {days_stale} días"
-            badge_class = "data-badge-fresh"
-        elif days_stale <= 7:
-            stale_label = f"hace {days_stale} días"
-            badge_class = "data-badge-warn"
-        else:
-            stale_label = f"hace {days_stale} días"
-            badge_class = "data-badge-stale"
-
-        html = html.replace('__LAST_DATA_DATE__', last_data_label)
-        html = html.replace('__DAYS_STALE_LABEL__', stale_label)
-        html = html.replace('__BADGE_CLASS__', badge_class)
-        print(f"  ✓ Data freshness badge: {last_data_label} ({stale_label}) [{badge_class}]")
-
-    # ── Inyección de arrays JS dinámicos ─────────────────────────────────
-    if '__MENSUAL_JSON__' in html and mensual_rows is not None:
-        meses_sorted = sorted({r["mes"] for r in mensual_rows})
-        from_mes  = meses_sorted[0]  if meses_sorted else ""
-        latest_mes = meses_sorted[-1] if meses_sorted else ""
-
-        html = html.replace('__MENSUAL_JSON__',      json.dumps(mensual_rows,  separators=(',', ':')))
-        html = html.replace('__TURNOS_JSON__',       json.dumps(turnos_rows  or [], separators=(',', ':')))
-        html = html.replace('__CANAL_JSON__',        json.dumps(canal_rows   or [], separators=(',', ':')))
-        html = html.replace('__TOP10_JSON__',        json.dumps(top10_data   or [], separators=(',', ':')))
-        html = html.replace('__PD_JSON__',           json.dumps(pd_data      or {}, separators=(',', ':')))
-        html = html.replace('__STATE_FROM_MES__',    from_mes)
-        html = html.replace('__STATE_TO_MES__',      latest_mes)
-        html = html.replace('__PRESET_MESES_JSON__', json.dumps(preset_meses or {}, separators=(',', ':')))
-        html = html.replace('__LATEST_MES__',        latest_mes)
-        html = html.replace('__SNAPSHOT_DATE__',     datetime.now().strftime('%Y-%m-%d'))
-        print(f"  ✓ JS arrays dinámicos inyectados (latest_mes={latest_mes}, "
-              f"mensual={len(mensual_rows)} rows, turnos={len(turnos_rows or [])}, "
-              f"canal={len(canal_rows or [])}, top10={len(top10_data or [])})")
-    else:
-        print("  ℹ Sin datos dinámicos JS o placeholders ausentes — se usan los valores del template.")
-
-    # ── Inyección de LOCAL_MENSUAL (para comparaciones "same-store") ─────
-    if '__LOCAL_MENSUAL_JSON__' in html:
-        html = html.replace('__LOCAL_MENSUAL_JSON__', json.dumps(local_mensual_rows or [], separators=(',', ':')))
-        print(f"  ✓ LOCAL_MENSUAL inyectado ({len(local_mensual_rows or [])} filas, same-store)")
-
-    # ── Inyección de Objetivos ────────────────────────────────────────────
-    if '__OBJETIVOS_JSON__' in html:
-        obj = objetivos_data or {}
-        html = html.replace('__OBJETIVOS_JSON__', json.dumps(obj, separators=(',', ':')))
-        total_entries = sum(len(v) for v in obj.values()) if obj else 0
-        print(f"  ✓ OBJETIVOS inyectados ({len(obj)} marcas, {total_entries} entradas)")
-
-    # ── Inyección de IPC (pestaña Finanzas) ──────────────────────────────
-    html = inject_ipc(html, ipc_data)
-    html = inject_ultima_venta(html, ultima_venta_rows)
-    html = inject_mtd(html, mtd)
-    html = inject_wtc_info(html, wtc_info)
-
-    # ── Inyección de Royalties ────────────────────────────────────────────
-    if '__ROYALTY_JSON__' in html:
-        rd = royalty_data or {"monthly": {}, "avgPct": {}}
-        html = html.replace('__ROYALTY_JSON__', json.dumps(rd, separators=(',', ':')))
-        total_r = sum(len(v) for v in rd.get("monthly", {}).values())
-        print(f"  ✓ ROYALTY_DATA inyectado ({total_r} entradas mensuales)")
-
-    # ── Inyección de LOCALES_OBJ dinámico ────────────────────────────────
-    if '__LOCALES_OBJ_JSON__' in html:
-        lo = locales_obj_data or []
-        html = html.replace('__LOCALES_OBJ_JSON__', json.dumps(lo, separators=(',', ':')))
-        print(f"  ✓ LOCALES_OBJ inyectado ({len(lo)} locales)")
-
-    # ── Inyección de DIAS_DATA dinámico ──────────────────────────────────
-    if '__DIAS_JSON__' in html:
-        dd = dias_data or {}
-        html = html.replace('__DIAS_JSON__', json.dumps(dd, separators=(',', ':')))
-        total_dias = sum(len(v) for v in dd.values())
-        print(f"  ✓ DIAS_DATA inyectado ({len(dd)} períodos, {total_dias} filas)")
-
-    # ── Inyección de LOC_COUNT_BY_MES dinámico ───────────────────────────
-    if '__LOC_COUNT_BY_MES_JSON__' in html:
-        lc = loc_count_by_mes or {}
-        html = html.replace('__LOC_COUNT_BY_MES_JSON__', json.dumps(lc, separators=(',', ':')))
-        print(f"  ✓ LOC_COUNT_BY_MES inyectado ({len(lc)} meses)")
-
-    # ── Inyección de PRODUCTO_JSON ────────────────────────────────────────
-    if '__PRODUCTO_JSON__' in html:
-        pd_json = producto_data or {}
-        html = html.replace('__PRODUCTO_JSON__', json.dumps(pd_json, separators=(',', ':'), default=str))
-        print(f"  ✓ PRODUCTO_JSON inyectado ({len(pd_json.get('ranking', []))} productos, {len(pd_json.get('evolucion', []))} días)")
-
-    from temple_theme import apply_theme
-    html = apply_theme(html)
+    html = apply_theme(armar_html(html_template, datos, ahora or datetime.now()))
 
     with open(output_path, 'w', encoding='utf-8') as f:
         f.write(html)
-
     print(f"✓ HTML dashboard saved to {output_path}")
     return True
+
 
 def main():
     args = parse_args()
@@ -1597,8 +1338,12 @@ def main():
 
         # WTC (Uruguay, carga manual): se suma antes de compute_pd/compute_preset_meses
         from datetime import date as _date
-        mensual_rows, local_mensual_rows, locales_obj_data, loc_count_by_mes, wtc_info = incorporar_wtc(
-            results["wtc"], mensual_rows, local_mensual_rows, locales_obj_data, loc_count_by_mes, _date.today())
+        from wtc import aplicar_wtc
+        _w = aplicar_wtc(results["wtc"], mensual_rows, local_mensual_rows, locales_obj_data,
+                         loc_count_by_mes, objetivos_data, _date.today())
+        mensual_rows, local_mensual_rows = _w["mensual"], _w["local_mensual"]
+        locales_obj_data, loc_count_by_mes = _w["locales_obj"], _w["loc_count"]
+        objetivos_data, wtc_info = _w["objetivos"], _w["info"]
         if wtc_info["error"]:
             print("  WARN WTC: no se pudo leer la carga manual — tablero sin WTC")
         if wtc_info["sin_cotizacion"]:
@@ -1606,8 +1351,6 @@ def main():
         if wtc_info["falta_ultimo_cerrado"]:
             print(f"  WARN WTC: falta cargar {wtc_info['ultimo_cerrado']}")
         print(f"  ✓ WTC sumado a Patagonia: {', '.join(wtc_info['meses']) or 'ningún mes'}")
-        objetivos_data, wtc_info["obj_descontado"] = descontar_obj_wtc_sin_carga(
-            objetivos_data, locales_obj_data, wtc_info)
         if wtc_info["obj_descontado"]:
             print(f"  WTC: objetivo descontado de Patagonia (sin carga): {wtc_info['obj_descontado']}")
 
@@ -1619,23 +1362,24 @@ def main():
         print(f"  Computed: top10={len(top10_data)} entries, PD={len(pd_data)} periods, "
               f"presetMeses={len(preset_meses)} keys")
 
-        # Generate HTML (downloads template from GCS if not found locally)
-        generate_html_from_file(
-            data_for_insights, args.output, gcs_bucket=args.gcs_bucket,
-            mensual_rows=mensual_rows, turnos_rows=turnos_rows,
-            canal_rows=canal_rows,      top10_data=top10_data,
-            pd_data=pd_data,            preset_meses=preset_meses,
-            objetivos_data=objetivos_data, royalty_data=royalty_data,
-            locales_obj_data=locales_obj_data,
-            loc_count_by_mes=loc_count_by_mes,
-            dias_data=dias_data,
-            producto_data=None,
-            local_mensual_rows=local_mensual_rows,
-            ipc_data=ipc_data,
-            ultima_venta_rows=results["ultima_venta"],
-            wtc_info=wtc_info,
-            mtd=results["mtd"],
-        )
+        # Un solo paquete de datos para la plantilla (ver armado_tablero._PRODUCTORES)
+        from locales_cerrados import CERRADOS, locales_sin_venta_no_cerrados, validar as validar_cerrados
+        validar_cerrados()
+        for _m, _l, _dias in locales_sin_venta_no_cerrados(results["ultima_venta"], _date.today()):
+            print(f"  WARN LOCAL SIN VENTA: {_m} | {_l} lleva {_dias} días sin ventas y no figura "
+                  f"en locales_cerrados.py (si cerró, agregarlo ahí)")
+        datos = {
+            "ventas": data_for_insights.get('ventas', []),
+            "cerrados": CERRADOS,
+            "mensual": mensual_rows,   "turnos": turnos_rows,   "canal": canal_rows,
+            "top10": top10_data,       "pd": pd_data,           "preset_meses": preset_meses,
+            "objetivos": objetivos_data, "royalty": royalty_data,
+            "locales_obj": locales_obj_data, "loc_count": loc_count_by_mes, "dias": dias_data,
+            "local_mensual": local_mensual_rows, "ipc": ipc_data,
+            "ultima_venta": results["ultima_venta"], "wtc_info": wtc_info, "mtd": results["mtd"],
+        }
+        datos["insights_html"], datos["insights_date"] = _generar_insights(data_for_insights, ipc_data)
+        generate_html_from_file(datos, args.output)
 
         # Upload to GCS if requested (Cloud Run mode)
         public_url = ""
