@@ -827,6 +827,294 @@ function calidadDatos(ultimaVenta, hoy){
 }
 /* EXCEPCIONES_CORE:END */
 
+/* VENTAS_CORE:START — cuentas de la pestaña Ventas: banner de KPIs (ventasBanner) y tabla de
+   locales (ventasLocales). Funciones puras: reciben (datos, filtro, hoy) y no leen el DOM ni
+   variables globales. datos = {MENSUAL, LOCAL_MENSUAL, LOCALES_OBJ, OBJETIVOS, MTD, PD,
+   LOC_COUNT_BY_MES, IPC} tal como los inyecta el pipeline; filtro = STATE (marca, periodo,
+   fromMes, toMes, real, locMetric, locSort); hoy = hoyDatos(). Devuelven números y señales:
+   los textos los arma quien dibuja. Las testea tests/test_ventas_js.py. */
+const VENTAS_MARCAS = [["Patagonia","P"],["Temple","T"],["Feriado","F"]];
+const VENTAS_LOCALES_RESPALDO = {P:36, T:26, F:2}; // si falta el conteo de locales del mes
+
+function ventasMesDe(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); }
+function ventasDiasMes(mes){ const [y,m]=mes.split("-").map(Number); return new Date(y,m,0).getDate(); }
+function ventasMesYoy(mes){ const [y,m]=mes.split("-"); return (+y-1)+"-"+m; }
+/* Meses con datos de `mensual` entre `desde` y `hasta` (período personalizado). */
+function ventasMesesCustom(mensual, desde, hasta){
+  return [...new Set(mensual.map(r=>r.mes))].sort().filter(m=>m>=desde&&m<=hasta);
+}
+/* Nominal / real (Ventas). En "real" la facturación de cada mes se pasa a pesos del mes base del
+   IPC (último publicado, IPC general INDEC). Pura: devuelve copias; un mes sin IPC queda nominal.
+   Los objetivos siguen nominales: el % de cumplimiento compara el mes contra sí mismo. */
+function deflactarFilas(rows, ipc){
+  if(!ipc||!ipc.general||!ipc.general[ipc.base]) return rows;
+  const g=ipc.general, b=g[ipc.base];
+  return rows.map(r=>g[r.mes]?Object.assign({},r,{fac:r.fac*b/g[r.mes]}):r);
+}
+/* Filas tipo MENSUAL {mes,m,fac,ord} de los días 1..N de `mes` (MTD), sumadas por marca. */
+function ventasMtdPorMarca(mtd, mes, marca){
+  if(!mtd||!mes) return null;
+  const agg={};
+  mtd.rows.forEach(r=>{
+    if(r.mes!==mes||(marca!=="todas"&&r.m!==marca)) return;
+    const a=agg[r.m]||(agg[r.m]={mes, m:r.m, fac:0, ord:0}); a.fac+=r.fac; a.ord+=r.ord;
+  });
+  return Object.values(agg);
+}
+/* Ritmo de un período a la fecha `hoy`: los meses cerrados cuentan enteros, el mes en curso
+   hasta hoy, los futuros no cuentan. esperado = % del período transcurrido (100 si está cerrado). */
+function ventasRitmo(meses, hoy){
+  const hm=ventasMesDe(hoy);
+  let dias=0, total=0;
+  (meses||[]).forEach(mes=>{
+    const dim=ventasDiasMes(mes);
+    if(mes<hm){ total+=dim; dias+=dim; }
+    else if(mes===hm){ total+=dim; dias+=hoy.getDate(); }
+  });
+  const avance=total>0?dias/total:null, abierto=dias<total;
+  return {dias, total, avance, abierto, esperado:(abierto&&avance!==null)?avance*100:100};
+}
+
+/* Banner de KPIs: período, comparaciones (anterior / año anterior / same-store), objetivos,
+   ritmo, locales por marca y desglose por marca. Montos en $M. */
+function ventasBanner(datos, filtro, hoy){
+  const M=datos.MENSUAL, MTD=datos.MTD, OBJ=datos.OBJETIVOS||{}, marca=filtro.marca;
+  const real=!!filtro.real&&!!datos.IPC&&!!datos.IPC.general;
+  const enV=rows=>real?deflactarFilas(rows,datos.IPC):rows;
+  const suma=(rows,k)=>rows.reduce((s,r)=>s+r[k],0);
+  const tick=(f,o)=>o>0?(f*1e6)/o:0;
+
+  // Meses del período, del período anterior y del año anterior
+  let meses, prevMeses, yoyMeses, etiquetas;
+  if(filtro.periodo==="custom"){
+    meses=ventasMesesCustom(M,filtro.fromMes,filtro.toMes);
+    // período anterior: misma cantidad de meses antes del rango
+    const all=[...new Set(M.map(r=>r.mes))].sort();
+    const fromIdx=all.indexOf(filtro.fromMes), toIdx=all.indexOf(filtro.toMes);
+    const span=toIdx-fromIdx+1;
+    const prevStart=Math.max(0,fromIdx-span), prevEnd=fromIdx-1;
+    prevMeses=prevEnd>=prevStart?all.slice(prevStart,prevEnd+1):null;
+    // año anterior: mismos meses del rango, desplazados -1 año (solo los que tienen datos)
+    const yc=meses.map(ventasMesYoy).filter(m=>all.includes(m));
+    yoyMeses=yc.length?yc:null;
+    etiquetas={periodo:filtro.fromMes+" → "+filtro.toMes,
+               prev:prevMeses?prevMeses[0]+" → "+prevMeses[prevMeses.length-1]:"",
+               yoy:yoyMeses?yoyMeses[0]+" → "+yoyMeses[yoyMeses.length-1]:""};
+  } else {
+    const pd=datos.PD[filtro.periodo];
+    meses=pd.meses; prevMeses=pd.prevMeses; yoyMeses=pd.yoyMeses;
+    etiquetas={periodo:pd.label, prev:pd.prevLabel, yoy:pd.yoyLabel};
+  }
+  const ult=meses&&meses.length?meses[meses.length-1]:null;
+  const hm=ventasMesDe(hoy);
+  // "Mes actual" sin ventas sincronizadas del mes calendario: se muestra el último mes cerrado
+  const fallback=filtro.periodo==="mes_actual"&&ult&&ult!==hm?{mesDatos:ult, mesHoy:hm}:null;
+
+  const filtrar=ms=>{
+    let r=M;
+    if(marca!=="todas") r=r.filter(x=>x.m===marca);
+    if(ms) r=r.filter(x=>ms.includes(x.mes));
+    return r;
+  };
+  const cr=filtrar(meses);
+  let pr=filtrar(prevMeses), yr=filtrar(yoyMeses);
+  // Mes en curso parcial: comparar contra los mismos días (1..N) del mes anterior y del año anterior
+  const mtdOn=!!(MTD&&meses&&meses.includes(MTD.mes));
+  const mtdPrev=mtdOn&&meses.length===1&&!!prevMeses&&prevMeses.length===1&&prevMeses[0]===MTD.prev;
+  const mtdYoy=mtdOn&&!!yoyMeses&&yoyMeses.includes(MTD.yoy);
+  const swap=(rows,mes)=>{ const mt=ventasMtdPorMarca(MTD,mes,marca); return mt&&rows?rows.filter(r=>r.mes!==mes).concat(mt):rows; };
+  if(mtdPrev) pr=swap(pr,MTD.prev);
+  if(mtdYoy) yr=swap(yr,MTD.yoy);
+  // Nominal para el cumplimiento de objetivo; valores y comparaciones según nominal / real
+  const facNom=suma(cr,"fac"), fac=suma(enV(cr),"fac"), ord=suma(cr,"ord");
+  pr=enV(pr); yr=enV(yr);
+  const pf=suma(pr,"fac"), po=suma(pr,"ord"), yf=suma(yr,"fac"), yo=suma(yr,"ord");
+
+  // Same-store: solo locales presentes en ambos períodos (con mismos días si hay mes en curso)
+  let sameStore=null;
+  if(meses&&meses.length&&yoyMeses&&yoyMeses.length){
+    let rows=marca==="todas"?datos.LOCAL_MENSUAL:datos.LOCAL_MENSUAL.filter(r=>r.m===marca);
+    if(MTD&&meses.includes(MTD.mes)&&yoyMeses.includes(MTD.yoy))
+      rows=rows.filter(r=>r.mes!==MTD.yoy).concat(MTD.rows.filter(r=>r.mes===MTD.yoy&&(marca==="todas"||r.m===marca)));
+    rows=enV(rows);
+    const key=r=>r.m+"|"+r.l;
+    const curKeys=new Set(rows.filter(r=>meses.includes(r.mes)).map(key));
+    const yoyKeys=new Set(rows.filter(r=>yoyMeses.includes(r.mes)).map(key));
+    const common=new Set([...curKeys].filter(k=>yoyKeys.has(k)));
+    if(common.size){
+      let curFac=0,curOrd=0,yoyFac=0,yoyOrd=0;
+      rows.forEach(r=>{
+        if(!common.has(key(r))) return;
+        if(meses.includes(r.mes)){curFac+=r.fac;curOrd+=r.ord;}
+        if(yoyMeses.includes(r.mes)){yoyFac+=r.fac;yoyOrd+=r.ord;}
+      });
+      sameStore={n:common.size, curFac, curOrd, yoyFac, yoyOrd, curTick:tick(curFac,curOrd), yoyTick:tick(yoyFac,yoyOrd)};
+    }
+  }
+
+  // Locales por marca: conteo del último mes del período y del mismo mes del año anterior
+  const conteo=mes=>(mes&&datos.LOC_COUNT_BY_MES&&datos.LOC_COUNT_BY_MES[mes])||null;
+  const mesYoy=yoyMeses&&yoyMeses.length?yoyMeses[yoyMeses.length-1]:null;
+  const c=conteo(ult), c25=conteo(mesYoy);
+  const n=c?{P:c.P||0, T:c.T||0, F:c.F||0}:VENTAS_LOCALES_RESPALDO;
+  const n25=c25?{P:c25.P||0, T:c25.T||0, F:c25.F||0}:{P:0, T:0, F:0};
+  const facDe=m=>meses?suma(enV(M.filter(r=>r.m===m&&meses.includes(r.mes))),"fac"):0;
+  const facYoyDe=m=>{
+    if(!yoyMeses) return 0;
+    let rs=M.filter(r=>r.m===m&&yoyMeses.includes(r.mes));
+    if(mtdYoy) rs=rs.filter(r=>r.mes!==MTD.yoy).concat(MTD.rows.filter(r=>r.mes===MTD.yoy&&r.m===m));
+    return suma(enV(rs),"fac");
+  };
+  const porMarca=VENTAS_MARCAS.map(([m,k])=>({m, n:n[k], n25:n25[k], fac:facDe(m), facYoy:facYoyDe(m)}));
+  const locales={mes:ult, mesYoy,
+    marcas: marca==="todas"?porMarca:porMarca.filter(x=>x.m===marca),
+    total:{n:n.P+n.T+n.F, n25:n25.P+n25.T+n25.F, fac:suma(porMarca,"fac"), facYoy:suma(porMarca,"facYoy")}};
+
+  // Objetivos del período y del año de `hoy` (marcas con objetivos, según el filtro)
+  const objMarcas=Object.keys(OBJ).filter(k=>Object.keys(OBJ[k]||{}).length>0);
+  const mFiltro=marca==="todas"?objMarcas:(OBJ[marca]?[marca]:[]);
+  let oFac=0, oOrd=0;
+  if(meses) mFiltro.forEach(mc=>meses.forEach(mes=>{ const md=OBJ[mc]&&OBJ[mc][mes]; if(md){ oFac+=md.obj_fac||0; oOrd+=md.obj_ord||0; } }));
+  const anio=String(hoy.getFullYear());
+  let aFac=0, aOrd=0;
+  mFiltro.forEach(mc=>Object.keys(OBJ[mc]||{}).forEach(mes=>{
+    if(mes.startsWith(anio)){ aFac+=OBJ[mc][mes].obj_fac||0; aOrd+=OBJ[mc][mes].obj_ord||0; }
+  }));
+
+  // Desglose por marca bajo Facturación y Órdenes (nominal, contra su objetivo)
+  const desglose={fac:[], ord:[]};
+  const brk=mFiltro.length>0?mFiltro:objMarcas;
+  if(meses&&meses.length&&brk.length>=2) ["fac","ord"].forEach(k=>{
+    desglose[k]=brk.map(mc=>{
+      const realM=suma(M.filter(r=>r.m===mc&&meses.includes(r.mes)),k);
+      let obj=0;
+      meses.forEach(mes=>{ const md=OBJ[mc]&&OBJ[mc][mes]; if(md) obj+=k==="fac"?(md.obj_fac||0):(md.obj_ord||0); });
+      return {m:mc, real:realM, pct:obj>0?realM/obj*100:null};
+    });
+  });
+
+  return {meses, prevMeses, yoyMeses, etiquetas, fallback,
+    mtd:{on:mtdOn, prev:mtdPrev, yoy:mtdYoy, dia:MTD?MTD.dia:null, mesPrev:MTD?MTD.prev:null},
+    ritmo:ventasRitmo(meses,hoy),
+    actual:{fac, facNom, ord, tick:tick(fac,ord), tickNom:tick(facNom,ord)},
+    anterior:{fac:pf, ord:po, tick:tick(pf,po)},
+    anioAnt:{fac:yf, ord:yo, tick:tick(yf,yo)},
+    sameStore,
+    objetivo:{fac:oFac, ord:oOrd, tick:tick(oFac,oOrd)},
+    objetivoAnual:{anio, fac:aFac, ord:aOrd, tick:tick(aFac,aOrd)},
+    locales, desglose};
+}
+
+/* Tabla de locales: cumplimiento por local (LOCALES_OBJ), cierre estimado del mes en curso,
+   comparación contra el período anterior y el año anterior (LOCAL_MENSUAL), orden y resumen. */
+function ventasLocales(datos, filtro, hoy){
+  const MC={P:"Patagonia", T:"Temple"};
+  const LO=datos.LOCALES_OBJ, LM=datos.LOCAL_MENSUAL;
+  // Meses con objetivo, limitados al último mes con ventas (LOCALES_OBJ trae objetivos futuros)
+  const ultimoConDatos=[...new Set(datos.MENSUAL.map(r=>r.mes))].sort().pop()||"";
+  const allObj=[...new Set(LO.flatMap(r=>Object.keys(r.d)))].sort();
+  const hastaHoy=allObj.filter(m=>m<=ultimoConDatos);
+  const usar=hastaHoy.length?hastaHoy:allObj;
+  let sel;
+  if(filtro.periodo==="custom"){
+    const cm=ventasMesesCustom(datos.MENSUAL,filtro.fromMes,filtro.toMes);
+    sel=allObj.filter(m=>cm.includes(m));
+    if(!sel.length) sel=usar;
+  } else if(filtro.periodo==="mes_actual"){
+    sel=usar.slice(-1);
+  } else if(filtro.periodo==="mes_anterior"){
+    sel=usar.length>=2?usar.slice(-2,-1):usar.slice(0,1);
+  } else {
+    sel=usar; // todo, ytd, ultimos_3m, ultimos_6m → hasta hoy
+  }
+  if(!sel.length) sel=usar;
+  if(filtro.marca==="Feriado") return {meses:sel, parcial:false, ultimoMes:"", ritmo:null, filas:[], resumen:null, marcaSinObjetivos:true};
+
+  let rows=LO;
+  if(filtro.marca!=="todas"){ const b=filtro.marca==="Patagonia"?"P":"T"; rows=rows.filter(r=>r.b===b); }
+  const ult=sel.length?sel[sel.length-1]:"";
+  const parcial=ult===ventasMesDe(hoy);
+  // Ritmo: del mes en curso (cierre estimado) y del período completo (marca vertical de la barra)
+  const rm=parcial&&ult?ventasRitmo([ult],hoy):null;
+  const avanceMes=rm?rm.avance:null, dias=rm?rm.dias:null, esperadoMes=rm?Math.round(rm.avance*100):null;
+  const esperadoPeriodo=parcial?ventasRitmo(sel,hoy).esperado:100;
+
+  // Comparaciones por local: mismos N meses inmediatamente anteriores y mismos meses del año anterior.
+  // Con el mes en curso se compara el cierre estimado (real / avance del mes).
+  const allMes=[...new Set(LM.map(r=>r.mes))].sort();
+  const i0=allMes.indexOf(sel[0]);
+  const prevM=i0>0?allMes.slice(Math.max(0,i0-sel.length),i0):[];
+  const yoyM=sel.map(ventasMesYoy);
+  const idx={};
+  LM.forEach(r=>{ idx[r.m+"|"+String(r.l).trim().toUpperCase()+"|"+r.mes]=r; });
+  const lmSum=(marca,local,ms,escalar)=>{
+    let f=0,o=0,found=false;
+    ms.forEach(m=>{
+      const r=idx[marca+"|"+String(local).trim().toUpperCase()+"|"+m];
+      if(!r) return;
+      found=true;
+      const k=(escalar&&m===ult&&avanceMes>0)?1/avanceMes:1;
+      f+=r.fac*k; o+=r.ord*k;
+    });
+    return found?{fac:f, ord:o, tick:o>0?f*1e6/o:0}:null;
+  };
+
+  const filas=rows.map(row=>{
+    let sumR=0, sumO=0, sumOrd=0, sumObjOrd=0, valid=false;
+    let sumR_closed=0, sumR_partial=0, sumOrd_closed=0, sumOrd_partial=0;
+    sel.forEach(m=>{
+      // obj 0 con venta = local sin objetivo cargado (ej. local nuevo): se muestra igual
+      if(row.d[m]&&(row.d[m][1]>0||row.d[m][0]>0)){
+        sumR+=row.d[m][0]; sumO+=row.d[m][1];
+        sumOrd+=(row.d[m][2]||0); sumObjOrd+=(row.d[m][3]||0);
+        valid=true;
+        if(m===ult&&parcial){ sumR_partial+=row.d[m][0]; sumOrd_partial+=(row.d[m][2]||0); }
+        else { sumR_closed+=row.d[m][0]; sumOrd_closed+=(row.d[m][2]||0); }
+      }
+    });
+    if(!valid) return null;
+    const sinObj=sumO===0;
+    const pctFac=sinObj?null:sumR/sumO;
+    const pctOrd=sumObjOrd>0?sumOrd/sumObjOrd:null;
+    const tick=sumOrd>0?(sumR*1e6)/sumOrd:0;
+    const tickObj=sumObjOrd>0?(sumO*1e6)/sumObjOrd:0;
+    // Cierre estimado (solo mes en curso)
+    const proy=(parcial&&avanceMes>0)?sumR_closed+sumR_partial/avanceMes:null;
+    const proyOrd=(parcial&&avanceMes>0)?sumOrd_closed+sumOrd_partial/avanceMes:null;
+    const proyPct=proy!==null&&sumO>0?proy/sumO:null;
+    const proyOrdPct=proyOrd!==null&&sumObjOrd>0?proyOrd/sumObjOrd:null;
+    const marca=MC[row.b];
+    return {b:row.b, l:row.l, sinObj, sumR, sumO, sumOrd, sumObjOrd, pctFac, pctOrd, tick, tickObj,
+            difFac:sumR-sumO, difOrd:sumOrd-sumObjOrd, proy, proyOrd, proyPct, proyOrdPct,
+            cur:lmSum(marca,row.l,sel,true), prv:lmSum(marca,row.l,prevM,false), yoy:lmSum(marca,row.l,yoyM,false)};
+  }).filter(Boolean);
+
+  // Orden por métrica activa × modo (real o % de cumplimiento; sin objetivo al final)
+  const mt=filtro.locMetric;
+  if(filtro.locSort==="pct"){
+    if(mt==="ord")       filas.sort((a,b)=>(b.pctOrd||0)-(a.pctOrd||0));
+    else if(mt==="tick") filas.sort((a,b)=>((b.tick&&b.tickObj?b.tick/b.tickObj:0))-((a.tick&&a.tickObj?a.tick/a.tickObj:0)));
+    else                 filas.sort((a,b)=>(b.pctFac??-1)-(a.pctFac??-1));
+  } else {
+    if(mt==="ord")       filas.sort((a,b)=>b.sumOrd-a.sumOrd);
+    else if(mt==="tick") filas.sort((a,b)=>b.tick-a.tick);
+    else                 filas.sort((a,b)=>b.sumR-a.sumR);
+  }
+
+  // Resumen de facturación contra el ritmo esperado
+  const refP=esperadoMes!==null?esperadoMes:100;
+  const conObj=filas.filter(r=>!r.sinObj);
+  const resumen={
+    enRitmo:conObj.filter(r=>r.pctFac*100>=refP).length,
+    atencion:conObj.filter(r=>r.pctFac*100>=refP*0.85&&r.pctFac*100<refP).length,
+    bajo:conObj.filter(r=>r.pctFac*100<refP*0.85).length,
+    sinObj:filas.length-conObj.length};
+
+  return {meses:sel, parcial, ultimoMes:ult, ritmo:{dias, avanceMes, esperadoMes, esperadoPeriodo},
+          filas, resumen, marcaSinObjetivos:false};
+}
+/* VENTAS_CORE:END */
+
 /* Badge de frescura del encabezado; si ULTIMA_VENTA falló queda el que inyectó el pipeline. */
 function buildCalidadDatos(hoy){
   hoy=hoy||new Date();
@@ -1146,14 +1434,7 @@ function filterMCustom(){
   return filterM(getCustomMeses());
 }
 
-/* Nominal / real (Ventas). En "real" la facturación de cada mes se pasa a pesos del mes base del
-   IPC (último publicado, IPC general INDEC). Pura: devuelve copias; un mes sin IPC queda nominal.
-   Los objetivos siguen nominales: el % de cumplimiento compara el mes contra sí mismo. */
-function deflactarFilas(rows, ipc){
-  if(!ipc||!ipc.general||!ipc.general[ipc.base]) return rows;
-  const g=ipc.general, b=g[ipc.base];
-  return rows.map(r=>g[r.mes]?Object.assign({},r,{fac:r.fac*b/g[r.mes]}):r);
-}
+/* Nominal / real (Ventas): deflactarFilas está en VENTAS_CORE. */
 function ventasReal(){ return !!STATE.real&&!!IPC&&!!IPC.general; }
 function enVentas(rows){ return ventasReal()?deflactarFilas(rows,IPC):rows; }
 function ventasRealTxt(){
