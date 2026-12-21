@@ -56,3 +56,23 @@ def test_feriado_cerrado_dry_run_no_toca_gcs(monkeypatch):
     _hoy(monkeypatch, date(2026, 11, 12))
     assert s.verificar_gap_historico(_sin_bq_ni_toteat(monkeypatch), dry_run=True) is True
     assert not blob.borrado
+
+
+def test_la_fecha_de_cierre_sale_de_locales_cerrados(monkeypatch):
+    # Con otra lista, el sync cambia de comportamiento: no hay una fecha propia escondida.
+    import locales_cerrados
+    monkeypatch.setattr(locales_cerrados, "CERRADOS", {"marcas": {"Feriado": "2026-01-01"}, "locales": {}})
+    blob = _Blob(existe=True)
+    _fake_storage(monkeypatch, blob)
+    _hoy(monkeypatch, date(2026, 6, 1))     # con la fecha vieja (29/10) todavía estaría abierto
+    assert s.verificar_gap_historico(_sin_bq_ni_toteat(monkeypatch), dry_run=False) is True
+    assert blob.borrado
+
+
+def test_si_la_marca_no_esta_cerrada_el_sync_verifica_el_gap(monkeypatch):
+    import locales_cerrados
+    monkeypatch.setattr(locales_cerrados, "CERRADOS", {"marcas": {}, "locales": {}})
+    _hoy(monkeypatch, date(2026, 11, 12))
+    # Abierta: intenta verificar, el cliente falso falla y el sync informa "no se pudo verificar".
+    # Cerrada devolvería True sin consultar nada (test de arriba).
+    assert s.verificar_gap_historico(_sin_bq_ni_toteat(monkeypatch), dry_run=True) is False

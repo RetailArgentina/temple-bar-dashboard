@@ -29,6 +29,8 @@ from datetime import date, datetime, timedelta
 import requests
 from google.cloud import bigquery
 
+from locales_cerrados import ultima_venta_marca
+
 # ── Configuración Toteat ──────────────────────────────────────────────────────
 TOTEAT_BASE  = "https://api.toteat.com/mw/or/1.0"
 TOTEAT_XIU   = os.environ.get("TOTEAT_XIU",   "").strip().lstrip("\ufeff")
@@ -309,10 +311,9 @@ ALERT_BLOB               = "feriado_sync_alert.json"
 GAP_CHECK_DIAS_ATRAS_INI = RESYNC_DIAS + 30   # inicio de la ventana a chequear
 GAP_CHECK_DIAS_ATRAS_FIN = RESYNC_DIAS + 1    # recién salió de la ventana de re-sync
 GAP_UMBRAL_PCT           = 3.0  # % de diferencia en órdenes que dispara la alerta
-# Feriado cerró: última venta 29/10/2026 (mismo dato que CERRADOS en templates/dashboard.html).
-# Cerrado, Toteat no trae órdenes nuevas: un gap viejo ya no se corrige solo y el banner
-# quedaría para siempre. Desde el día siguiente el chequeo no corre y borra el alert.
-FERIADO_ULTIMA_VENTA     = date(2026, 10, 29)
+# Si la marca Feriado cerró (fecha en locales_cerrados.py): Toteat no trae órdenes nuevas, un
+# gap viejo ya no se corrige solo y el banner quedaría para siempre. Desde el día siguiente
+# a su última venta el chequeo no corre y borra el alert.
 
 
 def verificar_gap_historico(client: bigquery.Client, dry_run: bool):
@@ -321,8 +322,9 @@ def verificar_gap_historico(client: bigquery.Client, dry_run: bool):
     en GCS. Si no hay gap, borra el alert si existía (se autorresuelve).
     Devuelve False si no se pudo verificar (BQ o Toteat fallaron)."""
     hoy   = date.today()
-    if hoy > FERIADO_ULTIMA_VENTA:
-        log(f"Feriado cerrado (última venta {FERIADO_ULTIMA_VENTA}): no se verifica el gap histórico")
+    ultima_venta = ultima_venta_marca("Feriado")
+    if ultima_venta and hoy > ultima_venta:
+        log(f"Feriado cerrado (última venta {ultima_venta}): no se verifica el gap histórico")
         if not dry_run:
             from google.cloud import storage
             blob = storage.Client().bucket(CACHE_BUCKET).blob(ALERT_BLOB)
