@@ -7,9 +7,9 @@ import json
 import os
 import re
 import shutil
-import subprocess
 
 import pytest
+from tests.helpers_js import ejecutar_node, funcion
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="requiere Node")
 
@@ -24,7 +24,7 @@ def run_js(expr, tmp_path):
     assert m, "no se encontró el bloque FINANZAS_CORE en la plantilla"
     script = tmp_path / "fin.js"
     script.write_text(m.group(1) + "\nconsole.log(JSON.stringify(" + expr + "));", encoding="utf-8")
-    out = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, encoding="utf-8")
+    out = ejecutar_node(script)
     return json.loads(out.stdout)
 
 
@@ -33,17 +33,13 @@ def run_dom_js(funciones, setup, expr, tmp_path):
     `document` falso: getElementById devuelve siempre el mismo objeto por id."""
     with open(TEMPLATE, encoding="utf-8") as f:
         html = f.read()
-    fuentes = []
-    for nombre in funciones:
-        m = re.search(r"^function " + nombre + r"\(.*?^\}\n", html, re.S | re.M)
-        assert m, f"no se encontró {nombre} en la plantilla"
-        fuentes.append(m.group(0))
+    fuentes = [funcion(html, n) for n in funciones]
     dom = ("const _els={};const document={getElementById:id=>_els[id]||(_els[id]="
            "{id,style:{},innerHTML:'',textContent:'',classList:{toggle(){}}})};\n")
     script = tmp_path / "dom.js"
     script.write_text(dom + "\n".join(fuentes) + "\n" + setup
                       + "\nconsole.log(JSON.stringify(" + expr + "));", encoding="utf-8")
-    out = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, encoding="utf-8")
+    out = ejecutar_node(script)
     return json.loads(out.stdout)
 
 

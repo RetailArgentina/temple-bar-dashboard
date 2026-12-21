@@ -1,9 +1,9 @@
 """Mes en curso parcial: comparaciones a mismos días, distribución por día promediada,
 variación real deflactada en Insights y marcas/locales cerrados (11/11/2026)."""
 import json
+from tests.helpers_js import bloque, ejecutar_node, funcion
 import os
 import re
-import subprocess
 import sys
 from datetime import date, timedelta
 
@@ -79,9 +79,7 @@ def test_insight_macro_sin_referencias_fijas_a_trimestres_viejos():
 
 
 def _bloque(html, nombre):
-    m = re.search(r"/\* " + nombre + r":START.*?" + nombre + r":END \*/", html, re.S)
-    assert m, nombre
-    return m.group(0).replace("__CERRADOS_JSON__", json.dumps(CERRADOS)) + "\n"
+    return bloque(html, nombre, con_marcas=True).replace("__CERRADOS_JSON__", json.dumps(CERRADOS))
 
 
 def _run_js(expr, tmp_path):
@@ -90,7 +88,7 @@ def _run_js(expr, tmp_path):
     script = tmp_path / "cerr.js"
     script.write_text(_bloque(html, "FINANZAS_CORE") + _bloque(html, "EXCEPCIONES_CORE")
                       + "\nconsole.log(JSON.stringify(" + expr + "));", encoding="utf-8")
-    out = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, encoding="utf-8")
+    out = ejecutar_node(script)
     return json.loads(out.stdout)
 
 
@@ -116,9 +114,7 @@ def test_plantilla_tiene_placeholder_mtd():
 
 
 def _fn(html, nombre):
-    m = re.search(r"^function " + nombre + r"\(.*?^}", html, re.S | re.M)
-    assert m, nombre
-    return m.group(0) + "\n"
+    return funcion(html, nombre)
 
 
 def _run_fns(nombres, expr, tmp_path):
@@ -127,7 +123,7 @@ def _run_fns(nombres, expr, tmp_path):
     script = tmp_path / "fns.js"
     script.write_text("".join(_fn(html, n) for n in nombres)
                       + "\nconsole.log(JSON.stringify(" + expr + "));", encoding="utf-8")
-    out = subprocess.run(["node", str(script)], capture_output=True, text=True, check=True, encoding="utf-8")
+    out = ejecutar_node(script)
     return json.loads(out.stdout)
 
 
