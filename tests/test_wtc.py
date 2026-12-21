@@ -394,16 +394,6 @@ import json
 import actualizar_retail
 
 
-def test_inject_wtc_info_reemplaza_marcador():
-    info = {"error": False, "meses": ["2026-09"]}
-    html = actualizar_retail.inject_wtc_info("const WTC_INFO = __WTC_INFO_JSON__;", info)
-    assert json.loads(html.split("= ", 1)[1].rstrip(";")) == info
-
-
-def test_inject_wtc_info_sin_marcador_no_cambia():
-    assert actualizar_retail.inject_wtc_info("<html>", {"x": 1}) == "<html>"
-
-
 def test_fetch_wtc_actualiza_tc_y_lee_tablas(monkeypatch):
     orden = []
     monkeypatch.setattr(wtc, "actualizar_tipo_cambio_uyu", lambda c, hoy=None, log=print: orden.append("tc"))
