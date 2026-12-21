@@ -5,14 +5,28 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("CONTABILIUM_EMAIL", "x")
 os.environ.setdefault("CONTABILIUM_APIKEY", "x")
 
-# Evitar que el import cree un cliente real de BigQuery
+# Evitar que el import cree un cliente real de BigQuery. El falso vale SOLO durante este
+# import: se devuelve el módulo real enseguida para no contaminar a los demás tests.
 fake_bq = types.ModuleType("google.cloud.bigquery")
 fake_bq.Client = lambda **k: None
 import google.cloud
+_bq_real = sys.modules.get("google.cloud.bigquery")
+_attr_real = getattr(google.cloud, "bigquery", None)
 sys.modules["google.cloud.bigquery"] = fake_bq
 google.cloud.bigquery = fake_bq
 
-import contabilium_sync_bq as s
+try:
+    import contabilium_sync_bq as s
+finally:
+    if _bq_real is None:
+        sys.modules.pop("google.cloud.bigquery", None)
+    else:
+        sys.modules["google.cloud.bigquery"] = _bq_real
+    if _attr_real is None:
+        if hasattr(google.cloud, "bigquery"):
+            del google.cloud.bigquery
+    else:
+        google.cloud.bigquery = _attr_real
 
 
 def test_borrador_autorizado_se_refresca():
