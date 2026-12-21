@@ -51,6 +51,17 @@ def test_la_lista_real_es_valida():
     lc.validar(lc.CERRADOS)
 
 
+def test_la_lista_real_tiene_los_cierres_confirmados_en_bigquery():
+    # Última venta verificada en BigQuery el 21/12/2026.
+    assert lc.ultima_venta_marca("Feriado") == date(2026, 10, 29)
+    for marca, local, ultima in [("Patagonia", "SFE - ROSARIO LA FLORIDA", date(2026, 10, 12)),
+                                 ("Patagonia", "COMODORO", date(2026, 11, 29)),
+                                 ("Patagonia", "RADA TILLY", date(2026, 11, 29)),
+                                 ("Temple", "PINAMAR", date(2026, 4, 4))]:
+        assert lc.esta_cerrado(marca, local, ultima) is False      # el día de la última venta
+        assert lc.esta_cerrado(marca, local, date.fromordinal(ultima.toordinal() + 1)) is True
+
+
 def test_validar_rechaza_fecha_mal_escrita():
     with pytest.raises(ValueError, match="Feriado"):
         lc.validar({"marcas": {"Feriado": "29/10/2026"}, "locales": {}})

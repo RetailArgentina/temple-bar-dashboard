@@ -19,6 +19,8 @@ CERRADOS = {
         "Feriado": "2026-10-29",
     },
     "locales": {
+        "Patagonia|COMODORO": "2026-11-29",
+        "Patagonia|RADA TILLY": "2026-11-29",
         "Patagonia|SFE - ROSARIO LA FLORIDA": "2026-10-12",
         "Temple|PINAMAR": "2026-04-04",
     },
