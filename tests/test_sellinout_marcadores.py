@@ -21,8 +21,9 @@ def _marcadores(texto):
 
 def test_cada_marcador_de_la_plantilla_lo_inyecta_el_script_y_viceversa():
     plantilla = _marcadores(_leer("templates", "destileria.html"))
-    script = set(re.findall(r'html\.replace\(\s*"(__SELLINOUT[A-Z_]*_JSON__)"',
-                            _leer("generar_destileria_dashboard.py")))
+    # el script arma la lista de datos como tabla ("SELLINOUT_X", receta) y reemplaza __X_JSON__
+    script = {f"__{n}_JSON__" for n in re.findall(r'\(\s*"(SELLINOUT[A-Z_]*)"\s*,',
+                                                 _leer("generar_destileria_dashboard.py"))}
     assert plantilla, "no se encontraron marcadores Sell In/Out en la plantilla"
     assert plantilla - script == set(), "marcadores sin dato inyectado"
     assert script - plantilla == set(), "datos inyectados sin marcador en la plantilla"
