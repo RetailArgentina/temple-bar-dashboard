@@ -282,7 +282,7 @@ def test_leer_cotizaciones_devuelve_float_por_mes():
 
 import copy
 
-from actualizar_retail import incorporar_wtc
+from wtc import incorporar_wtc
 
 MENSUAL = [
     {"mes": "2026-08", "m": "Patagonia", "fac": 1000, "ord": 10000, "tick": 100000},
@@ -430,7 +430,7 @@ def test_actualizar_tc_mes_en_curso_sin_publicar_no_es_warn(monkeypatch):
 
 
 # ── Objetivo de WTC fuera de Patagonia mientras no esté cargado ─────────────
-from actualizar_retail import descontar_obj_wtc_sin_carga
+from wtc import descontar_obj_wtc_sin_carga
 
 OBJ = {"Patagonia": {m: {"obj_fac": 1000, "obj_ord": 50000} for m in ("2026-08", "2026-09", "2026-10", "2026-12")},
        "Temple": {"2026-10": {"obj_fac": 400, "obj_ord": 9000}}}
