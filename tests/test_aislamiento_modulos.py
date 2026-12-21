@@ -21,3 +21,10 @@ def test_las_variables_minimas_de_la_app_estan_definidas_para_los_tests():
     import os
     for nombre in ("FLASK_SECRET_KEY", "OAUTH_CLIENT_ID", "OAUTH_CLIENT_SECRET", "CACHE_BUCKET"):
         assert os.environ.get(nombre), f"falta {nombre}: lo define tests/conftest.py"
+
+
+def test_crear_un_cliente_de_google_cloud_no_necesita_credenciales_reales():
+    # app.py crea bigquery.Client al importarse; en GitHub no hay credenciales y los tests de
+    # test_dashboard / test_pipeline fallaban con DefaultCredentialsError.
+    from google.cloud import bigquery
+    bigquery.Client(project="test-project")
