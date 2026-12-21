@@ -504,26 +504,13 @@ const ULTIMA_VENTA = __ULTIMA_VENTA_JSON__;
 // en vez de 10 días contra un mes entero (daba −65% con el negocio creciendo).
 const MTD = __MTD_JSON__;
 /* Filas tipo MENSUAL {mes,m,fac,ord} de MTD para `mes`, sumadas por marca, con el filtro de marca activo. */
-function mtdPorMarca(mes){
-  if(!MTD||!mes) return null;
-  const agg={};
-  MTD.rows.forEach(r=>{
-    if(r.mes!==mes||(STATE.marca!=="todas"&&r.m!==STATE.marca)) return;
-    const a=agg[r.m]||(agg[r.m]={mes, m:r.m, fac:0, ord:0}); a.fac+=r.fac; a.ord+=r.ord;
-  });
-  return Object.values(agg);
-}
+function mtdPorMarca(mes){ return ventasMtdPorMarca(MTD, mes, STATE.marca); }
 /* "Hoy" según los datos: el pipeline trae hasta ayer, así que el avance esperado del mes
    se mide al último día con datos (MTD.dia), no al día del calendario (exigía un día de más). */
 function hoyDatos(){
   const t=new Date();
   if(MTD){ const [y,m]=MTD.mes.split("-"); if(+y===t.getFullYear()&&+m===t.getMonth()+1) return new Date(+y,+m-1,MTD.dia); }
   return t;
-}
-/* Reemplaza en `rows` el mes `mes` por su versión "mismos días" de MTD. */
-function mtdSwap(rows,mes){
-  const mt=mtdPorMarca(mes);
-  return mt&&rows?rows.filter(r=>r.mes!==mes).concat(mt):rows;
 }
 // WTC (Uruguay): carga manual mensual convertida a ARS, ya sumada a MENSUAL/LOCAL_MENSUAL/LOCALES_OBJ
 // en el pipeline. Acá solo viene la info para la nota y los avisos (null si la plantilla no se inyectó).
@@ -1384,29 +1371,6 @@ function getYoyBadge(c,y){
   const n=parseFloat(v);
   return n>=0 ? {cls:"yoy-up",txt:"▲ "+Math.abs(n)+"%"} : {cls:"yoy-dn",txt:"▼ "+Math.abs(n)+"%"};
 }
-/* Compara solo los locales presentes tanto en `meses` como en `yoyMeses`
-   (same-store), respetando el filtro de marca activo (STATE.marca). */
-function computeSameStore(meses,yoyMeses){
-  if(!meses||!meses.length||!yoyMeses||!yoyMeses.length) return null;
-  let rows=STATE.marca==="todas"?LOCAL_MENSUAL:LOCAL_MENSUAL.filter(r=>r.m===STATE.marca);
-  // Mes en curso parcial: el mismo mes del año anterior entra solo con los mismos días (1..N)
-  if(MTD&&meses.includes(MTD.mes)&&yoyMeses.includes(MTD.yoy))
-    rows=rows.filter(r=>r.mes!==MTD.yoy).concat(MTD.rows.filter(r=>r.mes===MTD.yoy&&(STATE.marca==="todas"||r.m===STATE.marca)));
-  rows=enVentas(rows);
-  const key=r=>r.m+"|"+r.l;
-  const curKeys=new Set(rows.filter(r=>meses.includes(r.mes)).map(key));
-  const yoyKeys=new Set(rows.filter(r=>yoyMeses.includes(r.mes)).map(key));
-  const common=new Set([...curKeys].filter(k=>yoyKeys.has(k)));
-  if(!common.size) return null;
-  let curFac=0,curOrd=0,yoyFac=0,yoyOrd=0;
-  rows.forEach(r=>{
-    if(!common.has(key(r))) return;
-    if(meses.includes(r.mes)){curFac+=r.fac;curOrd+=r.ord;}
-    if(yoyMeses.includes(r.mes)){yoyFac+=r.fac;yoyOrd+=r.ord;}
-  });
-  return {n:common.size, curFac, curOrd, yoyFac, yoyOrd,
-          curTick: curOrd>0?(curFac*1e6)/curOrd:0, yoyTick: yoyOrd>0?(yoyFac*1e6)/yoyOrd:0};
-}
 function getObjBadge(real,obj){
   if(!obj||obj===0) return {cls:"yoy-na",txt:"sin obj"};
   const pct=real/obj;
@@ -1417,21 +1381,11 @@ function getObjBadge(real,obj){
 }
 
 /* Devuelve los meses del rango personalizado activo */
-function getCustomMeses(){
-  const all=[...new Set(MENSUAL.map(r=>r.mes))].sort();
-  return all.filter(m=>m>=STATE.fromMes&&m<=STATE.toMes);
-}
+function getCustomMeses(){ return ventasMesesCustom(MENSUAL, STATE.fromMes, STATE.toMes); }
 
-function filterM(meses){
-  let r=MENSUAL;
-  if(STATE.marca!=="todas") r=r.filter(x=>x.m===STATE.marca);
-  if(meses) r=r.filter(x=>meses.includes(x.mes));
-  return r;
-}
-
-/* Filtra usando el rango personalizado */
-function filterMCustom(){
-  return filterM(getCustomMeses());
+/* Datos que inyecta el pipeline, en la forma que reciben las funciones de VENTAS_CORE. */
+function ventasDatos(){
+  return {MENSUAL, LOCAL_MENSUAL, LOCALES_OBJ, OBJETIVOS, MTD, PD, LOC_COUNT_BY_MES, IPC};
 }
 
 /* Nominal / real (Ventas): deflactarFilas está en VENTAS_CORE. */
@@ -1455,36 +1409,14 @@ function setReal(on){
 }
 
 function updateBannerKPI(){
-  let meses, prevMeses, yoyMeses, periodLabel, prevLabel, yoyLabel;
-
-  if(STATE.periodo==="custom"){
-    meses=getCustomMeses();
-    // período anterior: misma cantidad de meses antes del rango
-    const all=[...new Set(MENSUAL.map(r=>r.mes))].sort();
-    const fromIdx=all.indexOf(STATE.fromMes), toIdx=all.indexOf(STATE.toMes);
-    const span=toIdx-fromIdx+1;
-    const prevStart=Math.max(0,fromIdx-span), prevEnd=fromIdx-1;
-    prevMeses=prevEnd>=prevStart?all.slice(prevStart,prevEnd+1):null;
-    // año anterior: mismos meses del rango, desplazados -1 año (solo los que existan en MENSUAL)
-    const toYoy=m=>{const [y,mm]=m.split("-");return (parseInt(y,10)-1)+"-"+mm;};
-    const yoyCandidates=meses.map(toYoy).filter(m=>all.includes(m));
-    yoyMeses=yoyCandidates.length?yoyCandidates:null;
-    yoyLabel=yoyMeses?yoyMeses[0]+" → "+yoyMeses[yoyMeses.length-1]:"";
-    periodLabel=STATE.fromMes+" → "+STATE.toMes;
-    prevLabel=prevMeses?prevMeses[0]+" → "+prevMeses[prevMeses.length-1]:"";
-  } else {
-    const pd=PD[STATE.periodo];
-    meses=pd.meses; prevMeses=pd.prevMeses; yoyMeses=pd.yoyMeses;
-    periodLabel=pd.label; prevLabel=pd.prevLabel; yoyLabel=pd.yoyLabel;
-  }
+  // Cuentas en VENTAS_CORE (ventasBanner); acá solo se dibuja
+  const v=ventasBanner(ventasDatos(), STATE, hoyDatos());
+  const meses=v.meses, periodLabel=v.etiquetas.periodo, prevLabel=v.etiquetas.prev, yoyLabel=v.etiquetas.yoy;
 
   const fbEl=document.getElementById("fallbackBanner");
   if(fbEl){
-    const todayMes=new Date().getFullYear()+"-"+String(new Date().getMonth()+1).padStart(2,"0");
-    const isFallback=STATE.periodo==="mes_actual" && meses && meses.length && meses[meses.length-1]!==todayMes;
-    if(isFallback){
-      const [fy,fmo]=meses[meses.length-1].split("-");
-      const [ty,tmo]=[todayMes.split("-")[0],todayMes.split("-")[1]];
+    if(v.fallback){
+      const [fy,fmo]=v.fallback.mesDatos.split("-"), [ty,tmo]=v.fallback.mesHoy.split("-");
       fbEl.innerHTML="<b>"+MN[+tmo]+" "+ty+"</b>&nbsp;todav&iacute;a no tiene ventas sincronizadas &mdash; mostrando el &uacute;ltimo mes cerrado ("+MN[+fmo]+" "+fy+").";
       fbEl.style.display="flex";
     } else {
@@ -1492,48 +1424,18 @@ function updateBannerKPI(){
     }
   }
 
-  const cr=filterM(meses);
-  let pr=filterM(prevMeses), yr=filterM(yoyMeses);
-  // Mes en curso parcial: comparar contra los mismos días (1..N) del mes anterior y del año anterior
-  const _mtdOn=!!(MTD&&meses&&meses.includes(MTD.mes));
-  const _mtdPrev=_mtdOn&&meses.length===1&&prevMeses&&prevMeses.length===1&&prevMeses[0]===MTD.prev;
-  const _mtdYoy=_mtdOn&&!!yoyMeses&&yoyMeses.includes(MTD.yoy);
-  if(_mtdPrev) pr=mtdSwap(pr,MTD.prev);
-  if(_mtdYoy) yr=mtdSwap(yr,MTD.yoy);
-  const _dTxt=_mtdOn?"1–"+MTD.dia+" ":"";
-  const prevSubLbl=_mtdPrev?_dTxt+MN[+MTD.prev.slice(5)].toLowerCase():"ant.";
-  const yoySubLbl=(_mtdYoy&&meses.length===1?_dTxt:"")+(yoyLabel||"");
-  // Nominal para el cumplimiento de objetivo; valores y comparaciones según el interruptor nominal / real
-  const cfNom=cr.reduce((s,r)=>s+r.fac,0);
-  pr=enVentas(pr); yr=enVentas(yr);
-  const cf=enVentas(cr).reduce((s,r)=>s+r.fac,0), co=cr.reduce((s,r)=>s+r.ord,0);
-  const pf=pr.reduce((s,r)=>s+r.fac,0), po=pr.reduce((s,r)=>s+r.ord,0);
-  const yf=yr.reduce((s,r)=>s+r.fac,0), yo=yr.reduce((s,r)=>s+r.ord,0);
-  const ct=co>0?(cf*1e6)/co:0, pt=po>0?(pf*1e6)/po:0, yt=yo>0?(yf*1e6)/yo:0;
+  // Mes en curso parcial: las comparaciones son contra los mismos días (1..N)
+  const mtdYoy=v.mtd.yoy;
+  const _dTxt=v.mtd.on?"1–"+v.mtd.dia+" ":"";
+  const prevSubLbl=v.mtd.prev?_dTxt+MN[+v.mtd.mesPrev.slice(5)].toLowerCase():"ant.";
+  const yoySubLbl=(mtdYoy&&meses.length===1?_dTxt:"")+(yoyLabel||"");
 
   // ── Locales por marca (tarjeta pizarra) ─────────────────────────────
-  // Conteo dinámico: último mes del período seleccionado, con fallback al hardcode
-  const _lastMes = meses && meses.length ? meses[meses.length-1] : null;
-  const _dynCount = (_lastMes && LOC_COUNT_BY_MES && LOC_COUNT_BY_MES[_lastMes]) || null;
-  const locCount = _dynCount ? {P:_dynCount.P||0, T:_dynCount.T||0, F:_dynCount.F||0} : {P:36, T:26, F:2};
-  // Año anterior: locales con venta en el MISMO mes del año anterior (antes era el máximo de
-  // cualquier mes del año, que mezclaba locales que cerraron hace meses: "-33 vs 80").
-  const _yoyLastMes = yoyMeses && yoyMeses.length ? yoyMeses[yoyMeses.length-1] : null;
-  const _yc = (_yoyLastMes && LOC_COUNT_BY_MES && LOC_COUNT_BY_MES[_yoyLastMes]) || null;
-  const locCount25 = _yc ? {P:_yc.P||0, T:_yc.T||0, F:_yc.F||0} : {P:0, T:0, F:0};
-  const _yoyLocLbl = _yoyLastMes ? MN[+_yoyLastMes.slice(5)]+" "+_yoyLastMes.slice(2,4) : "";
+  const loc=v.locales;
+  const _yoyLocLbl=loc.mesYoy?MN[+loc.mesYoy.slice(5)]+" "+loc.mesYoy.slice(2,4):"";
   const locEl=document.getElementById("locBanner");
   if(locEl){
-    const BRANDS=[["Patagonia","P"],["Temple","T"],["Feriado","F"]];
-    const facOf=(m,ms)=>ms?enVentas(MENSUAL.filter(r=>r.m===m&&ms.includes(r.mes))).reduce((s,r)=>s+r.fac,0):0;
-    // Interanual: con mes en curso parcial, ese mes del año anterior entra solo con los mismos días
-    const facYoyOf=m=>{
-      if(!yoyMeses) return 0;
-      let rs=MENSUAL.filter(r=>r.m===m&&yoyMeses.includes(r.mes));
-      if(_mtdYoy) rs=rs.filter(r=>r.mes!==MTD.yoy).concat(MTD.rows.filter(r=>r.mes===MTD.yoy&&r.m===m));
-      return enVentas(rs).reduce((s,r)=>s+r.fac,0);
-    };
-    const facTot=BRANDS.reduce((s,[m])=>s+facOf(m,meses),0);
+    const facTot=loc.total.fac;
     const row=(name,dotHtml,n,n25,fac,facY)=>{
       const sh=facTot>0?Math.round(fac/facTot*1000)/10:0;
       const yy=cmpVal(fac,facY);
@@ -1550,83 +1452,36 @@ function updateBannerKPI(){
       </div>`;
     };
     // Marca cerrada sin venta en el período (Feriado desde 29/10): no mostrar su fila con −100%
-    const vis=(STATE.marca==="todas"?BRANDS:BRANDS.filter(([m])=>m===STATE.marca))
-      .filter(([m])=>!(esCerrado(m,null,new Date())&&facOf(m,meses)===0));
-    let html=vis.map(([m,c])=>row(m,tDot(m),locCount[c],locCount25[c],facOf(m,meses),facYoyOf(m))).join("");
+    const vis=loc.marcas.filter(x=>!(esCerrado(x.m,null,new Date())&&x.fac===0));
+    let html=vis.map(x=>row(x.m,tDot(x.m),x.n,x.n25,x.fac,x.facYoy)).join("");
     if(vis.length>1){
-      const nT=locCount.P+locCount.T+locCount.F, nT25=locCount25.P+locCount25.T+locCount25.F;
-      const fY=BRANDS.reduce((s,[m])=>s+facYoyOf(m),0);
-      html+=row("Total",'<span class="t-dot" style="background:#F8F7F7"></span>',nT,nT25,facTot,fY);
+      html+=row("Total",'<span class="t-dot" style="background:#F8F7F7"></span>',loc.total.n,loc.total.n25,loc.total.fac,loc.total.facYoy);
     }
     locEl.innerHTML=html;
     const locSub=document.getElementById("locBannerSub");
-    if(locSub&&_lastMes){const [ly,lm]=_lastMes.split("-");locSub.textContent="Locales con ventas en "+MES_LARGO[+lm]+" "+ly+" · variación interanual de facturación";}
+    if(locSub&&loc.mes){const [ly,lm]=loc.mes.split("-");locSub.textContent="Locales con ventas en "+MES_LARGO[+lm]+" "+ly+" · variación interanual de facturación";}
   }
 
   const mL=STATE.marca==="todas"?"Todas las marcas":STATE.marca;
   document.getElementById("filterLabel").innerHTML="Mostrando: <strong>"+mL+" · "+periodLabel+"</strong>";
 
-  // Objetivos para el período seleccionado y marca activa
-  const _objMarcas=Object.keys(OBJETIVOS).filter(k=>Object.keys(OBJETIVOS[k]||{}).length>0);
-  const _mFiltro=STATE.marca==="todas"?_objMarcas:(OBJETIVOS[STATE.marca]?[STATE.marca]:[]);
-  let oFac=0,oOrd=0;
-  if(meses){_mFiltro.forEach(marca=>{meses.forEach(mes=>{const md=OBJETIVOS[marca]&&OBJETIVOS[marca][mes];if(md){oFac+=md.obj_fac||0;oOrd+=md.obj_ord||0;}});});}
-  const oTick=oOrd>0?(oFac*1e6)/oOrd:0;
-
-  // ── Objetivos anuales (nota bajo la barra de cada KPI) ───────────────
-  const _year=new Date().getFullYear().toString();
-  let oFacAño=0,oOrdAño=0;
-  _mFiltro.forEach(marca=>{
-    Object.keys(OBJETIVOS[marca]||{}).forEach(mes=>{
-      if(mes.startsWith(_year)){
-        oFacAño+=(OBJETIVOS[marca][mes].obj_fac||0);
-        oOrdAño+=(OBJETIVOS[marca][mes].obj_ord||0);
-      }
-    });
-  });
-  const oTickAño=oOrdAño>0?(oFacAño*1e6)/oOrdAño:0;
-
   // ── Ritmo del período seleccionado (días transcurridos / días totales) ──
-  const _today2=hoyDatos();
-  const _todayMes2=_today2.getFullYear()+"-"+String(_today2.getMonth()+1).padStart(2,"0");
-  let _pElD=0,_pTotD=0;
-  if(meses) meses.forEach(mes=>{
-    const [_my,_mm]=mes.split("-").map(Number);
-    const dim=new Date(_my,_mm,0).getDate();
-    if(mes<_todayMes2){_pTotD+=dim;_pElD+=dim;}
-    else if(mes===_todayMes2){_pTotD+=dim;_pElD+=_today2.getDate();}
-  });
-  const _pace=_pTotD>0?_pElD/_pTotD:null;
-  const _mesAbierto=_pElD<_pTotD; // true = período en curso, false = cerrado
-  // Avance esperado en %: fracción del período transcurrida (100 si el período está cerrado)
-  const esp=(_mesAbierto&&_pace!==null)?_pace*100:100;
+  const ritmo=v.ritmo, esp=ritmo.esperado;
 
   // Encabezado de la sección
   const _mesesLbl=meses&&meses.length===1?(()=>{const [y,m]=meses[0].split("-");return MES_LARGO[+m]+" "+y;})():periodLabel;
   document.getElementById("kpiLabel").textContent="Indicadores · "+_mesesLbl+(STATE.marca!=="todas"?" · "+STATE.marca:"");
-  document.getElementById("kpiNote").textContent=_mesAbierto&&_pace!==null
-    ?"Día "+_pElD+" de "+_pTotD+" · "+Math.round(esp)+"% "+(meses.length===1?"del mes":"del período")+" transcurrido"
+  document.getElementById("kpiNote").textContent=ritmo.abierto&&ritmo.avance!==null
+    ?"Día "+ritmo.dias+" de "+ritmo.total+" · "+Math.round(esp)+"% "+(meses.length===1?"del mes":"del período")+" transcurrido"
     :(prevLabel?"Período cerrado · vs "+prevLabel:"Período cerrado");
 
   // ── Desglose por marca bajo la barra de Facturación y Órdenes ─────────
-  function _brkCard(elId,metrica){
+  [["k-fac-breakdown","fac",fmtM],["k-ord-breakdown","ord",fmtN]].forEach(([elId,k,fmt])=>{
     const el=document.getElementById(elId);
     if(!el) return;
-    if(!meses||!meses.length){el.innerHTML="";return;}
-    const brkMarcas=_mFiltro.length>0?_mFiltro:_objMarcas;
-    if(brkMarcas.length<2){el.innerHTML="";return;}
-    el.innerHTML=brkMarcas.map(marca=>{
-      const rows=MENSUAL.filter(r=>r.m===marca&&meses.includes(r.mes));
-      const real=metrica==="fac"?rows.reduce((s,r)=>s+r.fac,0):rows.reduce((s,r)=>s+r.ord,0);
-      let objM=0;
-      meses.forEach(mes=>{const md=OBJETIVOS[marca]&&OBJETIVOS[marca][mes];if(md) objM+=metrica==="fac"?(md.obj_fac||0):(md.obj_ord||0);});
-      const fmt=metrica==="fac"?fmtM:fmtN;
-      const pct=objM>0?real/objM*100:null;
-      return `<span>${tDot(marca)}${marca} <b>${fmt(real)}</b>${pct!==null?` <b class="${tPctCls(pct,esp)}">${Math.round(pct)}%</b>`:""}</span>`;
-    }).join("");
-  }
-  _brkCard("k-fac-breakdown","fac");
-  _brkCard("k-ord-breakdown","ord");
+    el.innerHTML=v.desglose[k].map(d=>
+      `<span>${tDot(d.m)}${d.m} <b>${fmt(d.real)}</b>${d.pct!==null?` <b class="${tPctCls(d.pct,esp)}">${Math.round(d.pct)}%</b>`:""}</span>`).join("");
+  });
 
   const setCmp=(elV,elS,c,p,subTxt)=>{
     const v=document.getElementById(elV), s=document.getElementById(elS);
@@ -1650,7 +1505,7 @@ function updateBannerKPI(){
     } else {
       elos.textContent="Sin objetivo"; elo.textContent="—"; bar.innerHTML=""; chip.innerHTML="";
     }
-    const espTxt=ov>0&&espK<100?"Esperado al día "+_pElD+": "+Math.round(espK)+"%":"";
+    const espTxt=ov>0&&espK<100?"Esperado al día "+ritmo.dias+": "+Math.round(espK)+"%":"";
     note.textContent=[espTxt,anualTxt].filter(Boolean).join(" · ");
     setCmp("k-"+id+"-b","k-"+id+"-s",v,pv,pv?prevSubLbl+" · "+fmt(pv):"sin comparación");
     setCmp("k-"+id+"-yoy","k-"+id+"-yoys",v,yv,yoyLabel&&yv?yoySubLbl+" · "+fmt(yv):"sin datos");
@@ -1658,15 +1513,15 @@ function updateBannerKPI(){
     if(ss){
       const curVal=id==="fac"?ss.curFac:id==="ord"?ss.curOrd:ss.curTick;
       const yoyVal=id==="fac"?ss.yoyFac:id==="ord"?ss.yoyOrd:ss.yoyTick;
-      setCmp("k-"+id+"-ss","k-"+id+"-sss",curVal,yoyVal,ss.n+" locales"+(_mtdYoy?" · días "+_dTxt.trim():""));
+      setCmp("k-"+id+"-ss","k-"+id+"-sss",curVal,yoyVal,ss.n+" locales"+(mtdYoy?" · días "+_dTxt.trim():""));
     } else {
       setCmp("k-"+id+"-ss","k-"+id+"-sss",0,null,"sin datos");
     }
   }
-  const ssData=computeSameStore(meses,yoyMeses);
-  sk("fac",cf,pf,yf,oFac,fmtM,fmtM,ssData,esp,oFacAño>0?"Obj. "+_year+": "+fmtM(oFacAño):"",cfNom);
-  sk("ord",co,po,yo,oOrd,fmtN,fmtN,ssData,esp,oOrdAño>0?"Obj. "+_year+": "+fmtN(oOrdAño):"");
-  sk("tick",Math.round(ct),Math.round(pt),Math.round(yt),Math.round(oTick),fmtT,fmtT,ssData,100,oTickAño>0?"Obj. "+_year+": "+fmtT(Math.round(oTickAño)):"",co>0?Math.round(cfNom*1e6/co):0);
+  const a=v.actual, p=v.anterior, y=v.anioAnt, o=v.objetivo, oa=v.objetivoAnual, ss=v.sameStore;
+  sk("fac",a.fac,p.fac,y.fac,o.fac,fmtM,fmtM,ss,esp,oa.fac>0?"Obj. "+oa.anio+": "+fmtM(oa.fac):"",a.facNom);
+  sk("ord",a.ord,p.ord,y.ord,o.ord,fmtN,fmtN,ss,esp,oa.ord>0?"Obj. "+oa.anio+": "+fmtN(oa.ord):"");
+  sk("tick",Math.round(a.tick),Math.round(p.tick),Math.round(y.tick),Math.round(o.tick),fmtT,fmtT,ss,100,oa.tick>0?"Obj. "+oa.anio+": "+fmtT(Math.round(oa.tick)):"",a.ord>0?Math.round(a.tickNom):0);
   if(ventasReal()) document.getElementById("kpiNote").textContent+=" · "+ventasRealTxt();
 
   // Actualizar títulos dinámicos con año actual
