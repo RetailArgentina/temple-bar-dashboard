@@ -22,6 +22,7 @@ CERRADOS = {
         "Patagonia|COMODORO": "2026-11-29",
         "Patagonia|RADA TILLY": "2026-11-29",
         "Patagonia|SFE - ROSARIO LA FLORIDA": "2026-10-12",
+        "Temple|GUEMES": "2026-12-16",
         "Temple|PINAMAR": "2026-04-04",
     },
 }
