@@ -40,7 +40,6 @@ def _ficha(**cambios):
         producto=r"FERIADO", alias_maestro={"Temple Monroe": "Barrio Chino + Monroe", "Trenque": None},
         alias_contabilium=None, venta_tabla="p.d.t", venta_litros="SUM(x)", venta_filtro="",
         alias_venta={"MONROE": "Barrio Chino + Monroe", "TAP ROOM": None},
-        estilo_local_semanal="feriado",
     )
     base.update(cambios)
     return Ficha(**base)
@@ -81,23 +80,21 @@ def test_local_semanal_aplica_alias_y_excluye_los_none():
     assert {r["local"] for r in filas} == {"Barrio Chino + Monroe", "Soho"}
 
 
-def test_local_semanal_estilo_feriado_redondea_y_no_recorta_semanas():
-    f = FuentesFalsas(venta=[(w, "SOHO", 1.234) for w in SEMANAS])
-    filas = sio.local_semanal(_ficha(estilo_local_semanal="feriado"), f, weeks=1)
-    assert filas == [{"w": w, "local": "Soho", "si": 0.0, "so": 1.23} for w in SEMANAS]
-
-
-def test_local_semanal_estilo_bosque_recorta_semanas_y_ordena_por_local():
+def test_local_semanal_compra_y_venta_en_las_mismas_n_semanas_redondeado():
+    # Antes Feriado traía toda la compra desde julio contra 14 semanas de venta.
     f = FuentesFalsas(
-        contabilium={("Recoleta", "2026-11-16"): -2.0},  # nota de crédito sin venta: se descarta
-        venta=[(w, "SOHO", 1.234) for w in SEMANAS] + [("2026-11-16", "MONROE", 1.0)],
+        contabilium={("Soho", "2026-10-26"): 50.0, ("Soho", "2026-11-16"): 3.0},
+        venta=[(w, "SOHO", 1.234) for w in SEMANAS],
     )
-    filas = sio.local_semanal(_ficha(estilo_local_semanal="bosque"), f, weeks=2)
-    assert filas == [
-        {"local": "Barrio Chino + Monroe", "w": "2026-11-16", "si": 0.0, "so": 1.0},
-        {"local": "Soho", "w": "2026-11-16", "si": 0.0, "so": 1.234},
-        {"local": "Soho", "w": "2026-11-09", "si": 0.0, "so": 1.234},
+    assert sio.local_semanal(_ficha(), f, weeks=2) == [
+        {"w": "2026-11-09", "local": "Soho", "si": 0.0, "so": 1.23},
+        {"w": "2026-11-16", "local": "Soho", "si": 3.0, "so": 1.23},
     ]
+
+
+def test_local_semanal_muestra_la_nota_de_credito_sin_venta():
+    f = FuentesFalsas(contabilium={("Recoleta", "2026-11-16"): -2.0})
+    assert sio.local_semanal(_ficha(), f) == [{"w": "2026-11-16", "local": "Recoleta", "si": -2.0, "so": 0.0}]
 
 
 # ── local × mes ──────────────────────────────────────────────────────────────

@@ -36,8 +36,6 @@ class Ficha:
     venta_litros: str               # expresión SQL de litros vendidos
     venta_filtro: str               # condición extra sobre la venta ("" = ninguna)
     alias_venta: dict               # Establecimiento (MAYÚSCULAS) → local (None = excluir)
-    # Herencia de las copias viejas, a igualar en un commit aparte:
-    estilo_local_semanal: str       # "bosque": 12 semanas, sin redondeo · "feriado": todas, redondeado
 
 
 # ── Nombres de local ─────────────────────────────────────────────────────────
@@ -213,7 +211,7 @@ FICHAS: dict[str, Ficha] = {
         alias_maestro=_TEMPLE_SI_ALIAS, alias_contabilium=None,
         venta_tabla="temple-bar-439715.curated_database.curated_gin",
         venta_litros="SUM(Gin_Total)", venta_filtro="", alias_venta=_TEMPLE_SO_ALIAS,
-        estilo_local_semanal="bosque",
+       
     ),
     "feriado_temple": Ficha(
         nombre="feriado_temple", cluster_maestro="cadena grupo temple",
@@ -221,7 +219,7 @@ FICHAS: dict[str, Ficha] = {
         alias_maestro=_TEMPLE_SI_ALIAS, alias_contabilium=None,
         venta_tabla="temple-bar-439715.curated_database.curated_feriado",
         venta_litros="SUM(Feriado_Total)", venta_filtro="", alias_venta=_FER_TEMPLE_SO_ALIAS,
-        estilo_local_semanal="feriado",
+       
     ),
     "bosque_patagonia": Ficha(
         nombre="bosque_patagonia", cluster_maestro="cadena patagonia",
@@ -230,7 +228,7 @@ FICHAS: dict[str, Ficha] = {
         venta_tabla="patagonia-refugios.curated_database.curated_mix",
         venta_litros="SUM(Cantidad) * 0.05",                    # 50 ml de gin por trago
         venta_filtro=_en(_PAT_SO_PRODUCTS), alias_venta=_PAT_SO_ALIAS,
-        estilo_local_semanal="bosque",
+       
     ),
     "feriado_patagonia": Ficha(
         nombre="feriado_patagonia", cluster_maestro="cadena patagonia",
@@ -240,7 +238,7 @@ FICHAS: dict[str, Ficha] = {
         venta_litros="SUM(COALESCE(tragos_total, 0)) * 0.12",   # 120 ml de vermú por trago
         venta_filtro=_en(_FER_PAT_SO_PRODUCTS) + " AND categoria = 'VERMUTH'",
         alias_venta=_PAT_SO_ALIAS,
-        estilo_local_semanal="feriado",
+       
     ),
 }
 
@@ -295,21 +293,16 @@ def _por_local(ficha, fuentes, grano, n):
 
 
 def local_semanal(ficha: Ficha, fuentes, weeks: int = 12) -> list[dict]:
-    """Compra y venta por local y semana (vistas "Por local" y "Sem × Local")."""
+    """Compra y venta por local y semana (vistas "Por local" y "Sem × Local"), en las
+    `weeks` semanas más recientes: compra y venta siempre sobre la misma ventana.
+    Una compra negativa (nota de crédito) se muestra; solo se omite lo que da 0 y 0."""
     si, so = _por_local(ficha, fuentes, "semana", weeks + 2)
     claves = set(si) | set(so)
-    if ficha.estilo_local_semanal == "bosque":
-        semanas = sorted({s for _l, s in claves}, reverse=True)[:weeks]
-        filas = []
-        for local in sorted({l for l, _s in claves}):
-            for semana in semanas:
-                compra, venta = si.get((local, semana), 0.0), so.get((local, semana), 0.0)
-                if compra > 0 or venta > 0:
-                    filas.append({"local": local, "w": semana, "si": compra, "so": venta})
-        return filas
-
+    recientes = set(sorted({s for _l, s in claves}, reverse=True)[:weeks])
     filas = []
     for local, semana in sorted(claves, key=lambda k: (k[1], k[0])):
+        if semana not in recientes:
+            continue
         compra, venta = round(si.get((local, semana), 0.0), 2), round(so.get((local, semana), 0.0), 2)
         if compra == 0 and venta == 0:
             continue
