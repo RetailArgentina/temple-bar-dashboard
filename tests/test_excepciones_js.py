@@ -11,6 +11,8 @@ import subprocess
 
 import pytest
 
+from locales_cerrados import CERRADOS
+
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="requiere Node")
 
 TEMPLATE = os.path.join(os.path.dirname(__file__), "..", "templates", "dashboard.html")
@@ -19,7 +21,7 @@ TEMPLATE = os.path.join(os.path.dirname(__file__), "..", "templates", "dashboard
 def _bloque(html, nombre):
     m = re.search(r"/\* " + nombre + r":START.*?\*/(.*?)/\* " + nombre + r":END \*/", html, re.S)
     assert m, f"no se encontró el bloque {nombre} en la plantilla"
-    return m.group(1)
+    return m.group(1).replace("__CERRADOS_JSON__", json.dumps(CERRADOS))
 
 
 def run_js(expr, tmp_path, extra=""):

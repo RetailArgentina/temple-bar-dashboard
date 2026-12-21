@@ -67,6 +67,7 @@ def test_json_compacto_sin_espacios():
     ("__ROYALTY_JSON__", '{"monthly":{},"avgPct":{}}'),
     ("__IPC_JSON__", "null"), ("__ULTIMA_VENTA_JSON__", "null"),
     ("__MTD_JSON__", "null"), ("__WTC_INFO_JSON__", "null"),
+    ("__CERRADOS_JSON__", '{"marcas":{},"locales":{}}'),
 ])
 def test_dato_faltante_usa_su_valor_de_respaldo(marcador, vacio):
     assert _armar("x=%s;" % marcador) == "x=%s;" % vacio
@@ -77,6 +78,12 @@ def test_ipc_ultima_venta_mtd_y_wtc_aceptan_su_dato():
     assert _armar("__ULTIMA_VENTA_JSON__", ultima_venta=[{"m": "T"}]) == '[{"m":"T"}]'
     assert _armar("__MTD_JSON__", mtd={"dia": 17}) == '{"dia":17}'
     assert _armar("__WTC_INFO_JSON__", wtc_info={"x": 1}) == '{"x":1}'
+
+
+def test_cerrados_acepta_su_dato():
+    cerrados = {"marcas": {"Feriado": "2026-10-29"}, "locales": {"Temple|PINAMAR": "2026-04-04"}}
+    assert _armar("__CERRADOS_JSON__", cerrados=cerrados) == (
+        '{"marcas":{"Feriado":"2026-10-29"},"locales":{"Temple|PINAMAR":"2026-04-04"}}')
 
 
 def test_marcador_ausente_en_la_plantilla_no_cambia_nada():

@@ -1363,8 +1363,11 @@ def main():
               f"presetMeses={len(preset_meses)} keys")
 
         # Un solo paquete de datos para la plantilla (ver armado_tablero._PRODUCTORES)
+        from locales_cerrados import CERRADOS, validar as validar_cerrados
+        validar_cerrados()
         datos = {
             "ventas": data_for_insights.get('ventas', []),
+            "cerrados": CERRADOS,
             "mensual": mensual_rows,   "turnos": turnos_rows,   "canal": canal_rows,
             "top10": top10_data,       "pd": pd_data,           "preset_meses": preset_meses,
             "objetivos": objetivos_data, "royalty": royalty_data,

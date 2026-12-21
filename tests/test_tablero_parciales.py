@@ -6,6 +6,8 @@ import re
 import subprocess
 import sys
 from datetime import date, timedelta
+
+from locales_cerrados import CERRADOS
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -79,7 +81,7 @@ def test_insight_macro_sin_referencias_fijas_a_trimestres_viejos():
 def _bloque(html, nombre):
     m = re.search(r"/\* " + nombre + r":START.*?" + nombre + r":END \*/", html, re.S)
     assert m, nombre
-    return m.group(0) + "\n"
+    return m.group(0).replace("__CERRADOS_JSON__", json.dumps(CERRADOS)) + "\n"
 
 
 def _run_js(expr, tmp_path):

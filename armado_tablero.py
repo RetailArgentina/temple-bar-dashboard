@@ -93,6 +93,7 @@ _PRODUCTORES = [
     ("__ULTIMA_VENTA_JSON__",     _tal_cual("ultima_venta")),
     ("__MTD_JSON__",              _tal_cual("mtd")),
     ("__WTC_INFO_JSON__",         _tal_cual("wtc_info")),
+    ("__CERRADOS_JSON__",         _con_respaldo("cerrados", {"marcas": {}, "locales": {}})),
     ("__ROYALTY_JSON__",          _con_respaldo("royalty", {"monthly": {}, "avgPct": {}})),
     ("__LOCALES_OBJ_JSON__",      _con_respaldo("locales_obj", [])),
     ("__DIAS_JSON__",             _con_respaldo("dias", {})),
