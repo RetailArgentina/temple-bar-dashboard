@@ -39,7 +39,6 @@ class Ficha:
     # Herencia de las copias viejas, a igualar en commits aparte:
     corte_maestro: bool             # Ventas_Maestro solo antes del corte (Feriado Patagonia no lo aplicaba)
     estilo_local_semanal: str       # "bosque": 12 semanas, sin redondeo · "feriado": todas, redondeado
-    venta_crudo_semanal: bool = False  # local×semana: local de venta sin alias queda en MAYÚSCULAS
 
 
 # ── Nombres de local ─────────────────────────────────────────────────────────
@@ -223,7 +222,7 @@ FICHAS: dict[str, Ficha] = {
         alias_maestro=_TEMPLE_SI_ALIAS, alias_contabilium=None,
         venta_tabla="temple-bar-439715.curated_database.curated_feriado",
         venta_litros="SUM(Feriado_Total)", venta_filtro="", alias_venta=_FER_TEMPLE_SO_ALIAS,
-        corte_maestro=True, estilo_local_semanal="feriado", venta_crudo_semanal=True,
+        corte_maestro=True, estilo_local_semanal="feriado",
     ),
     "bosque_patagonia": Ficha(
         nombre="bosque_patagonia", cluster_maestro="cadena patagonia",
@@ -247,10 +246,10 @@ FICHAS: dict[str, Ficha] = {
 }
 
 
-def local_de_venta(ficha: Ficha, establecimiento, crudo_sin_alias=False) -> str | None:
+def local_de_venta(ficha: Ficha, establecimiento) -> str | None:
     """Nombre de local para una fila de venta (None = no es local de la cadena)."""
     crudo = establecimiento or ""
-    return ficha.alias_venta.get(crudo.upper(), crudo if crudo_sin_alias else crudo.title())
+    return ficha.alias_venta.get(crudo.upper(), crudo.title())
 
 
 def _suma(mapa, clave, litros):
@@ -280,7 +279,7 @@ def semanal(ficha: Ficha, fuentes, weeks: int = 12) -> list[dict]:
     return filas
 
 
-def _por_local(ficha, fuentes, grano, n, venta_cruda=False):
+def _por_local(ficha, fuentes, grano, n):
     """{(local, periodo): litros} de compra y de venta, ya con nombres de local."""
     si, so = {}, {}
     for periodo, local, litros in fuentes.compra_maestro(ficha, grano, n, True):
@@ -290,7 +289,7 @@ def _por_local(ficha, fuentes, grano, n, venta_cruda=False):
     for clave, litros in fuentes.compra_contabilium(ficha, grano).items():
         _suma(si, clave, litros)
     for periodo, local, litros in fuentes.venta(ficha, grano, n, True):
-        canon = local_de_venta(ficha, local, venta_cruda)
+        canon = local_de_venta(ficha, local)
         if canon is not None:
             _suma(so, (canon, periodo), litros)
     return si, so
@@ -298,7 +297,7 @@ def _por_local(ficha, fuentes, grano, n, venta_cruda=False):
 
 def local_semanal(ficha: Ficha, fuentes, weeks: int = 12) -> list[dict]:
     """Compra y venta por local y semana (vistas "Por local" y "Sem × Local")."""
-    si, so = _por_local(ficha, fuentes, "semana", weeks + 2, ficha.venta_crudo_semanal)
+    si, so = _por_local(ficha, fuentes, "semana", weeks + 2)
     claves = set(si) | set(so)
     if ficha.estilo_local_semanal == "bosque":
         semanas = sorted({s for _l, s in claves}, reverse=True)[:weeks]

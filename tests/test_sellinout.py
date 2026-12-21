@@ -124,11 +124,10 @@ def test_nombre_de_venta_busca_en_mayusculas_y_si_no_esta_usa_titulo():
     assert sio.local_de_venta(ficha, None) == ""
 
 
-def test_venta_cruda_semanal_deja_en_mayusculas_los_locales_sin_alias():
-    f = FuentesFalsas(venta=[("2026-11-02", "TEMPLE LAB", 1.0)])
-    assert sio.local_semanal(_ficha(venta_crudo_semanal=True), f)[0]["local"] == "TEMPLE LAB"
-    assert sio.local_mensual(_ficha(venta_crudo_semanal=True),
-                             FuentesFalsas(venta=[("2026-11", "TEMPLE LAB", 1.0)]))[0]["local"] == "Temple Lab"
+def test_compra_y_venta_del_mismo_local_quedan_en_una_fila_aunque_vengan_en_mayusculas():
+    # Contabilium trae "Temple Lab" y la venta "TEMPLE LAB": antes salían dos locales distintos.
+    f = FuentesFalsas(contabilium={("Temple Lab", "2026-11-02"): 3.0}, venta=[("2026-11-02", "TEMPLE LAB", 1.0)])
+    assert sio.local_semanal(_ficha(), f) == [{"w": "2026-11-02", "local": "Temple Lab", "si": 3.0, "so": 1.0}]
 
 
 # ── las 4 fichas ─────────────────────────────────────────────────────────────
