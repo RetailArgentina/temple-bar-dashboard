@@ -461,6 +461,13 @@ def main():
         mix_rows = build_mix_rows(raw_mix)
         hallazgos += evaluar_regla_mix(mix_rows, marca, rangos["semana_inicio"], CONFIG)
 
+    # Marcas y locales cerrados (locales_cerrados.py) no son alertas: se sabe por qué no venden
+    from locales_cerrados import filtrar_hallazgos
+    total = len(hallazgos)
+    hallazgos = filtrar_hallazgos(hallazgos, date.today())
+    if len(hallazgos) != total:
+        print(f"{total - len(hallazgos)} hallazgo(s) de marcas/locales cerrados omitidos")
+
     html = render_alertas_html(hallazgos, rangos["semana_inicio"], rangos["semana_fin"], datetime.now())
     with open(args.output, 'w', encoding='utf-8') as f:
         f.write(html)
