@@ -1287,10 +1287,6 @@ def main():
             "Vista Sell In/Out Bosque (#view-bosque-sellinout)",
         ),
         (
-            '__SELLINOUT_LOCAL_JSON__',
-            "Placeholder sell-in/out por local (__SELLINOUT_LOCAL_JSON__)",
-        ),
-        (
             '__SELLINOUT_LOCAL_WK_JSON__',
             "Placeholder sell-in/out local × semana (__SELLINOUT_LOCAL_WK_JSON__)",
         ),
@@ -1532,15 +1528,6 @@ def main():
     except Exception as _sio_err:
         print(f"WARN: SELLINOUT falló — {_sio_err}", file=sys.stderr)
         html = html.replace("__SELLINOUT_JSON__", "[]")
-
-    # ── Sell-in / Sell-out por local ────────────────────────────────────────
-    try:
-        _sio_local = fetch_sellinout_by_local(creds, weeks=12)
-        html = html.replace("__SELLINOUT_LOCAL_JSON__", json.dumps(_sio_local, ensure_ascii=False, separators=(",", ":")))
-        print(f"[{ts()}] ✓ SELLINOUT_LOCAL inyectado ({len(_sio_local)} locales)")
-    except Exception as _sio_local_err:
-        print(f"WARN: SELLINOUT_LOCAL falló — {_sio_local_err}", file=sys.stderr)
-        html = html.replace("__SELLINOUT_LOCAL_JSON__", "[]")
 
     # ── Sell-in / Sell-out por local × semana ───────────────────────────────
     try:
@@ -2445,65 +2432,6 @@ _PAT_SO_ALIAS: dict[str, str | None] = {
     "MIS - PUERTO IGUAZU":   "Mis - Puerto Iguazu (Ambos)",
     "MIS - PUERTO IGUAZU 2": "Mis - Puerto Iguazu (Ambos)",
 }
-
-
-def fetch_sellinout_by_local(creds, weeks=12):
-    """Sell-in (NombreDeFantasia) vs sell-out (Establecimiento) totales por local, últimas N semanas."""
-    from google.cloud import bigquery as _bq
-    bq_dest   = _bq.Client(project="temple-brewery",    credentials=creds)
-    bq_temple = _bq.Client(project="temple-bar-439715", credentials=creds)
-
-    q_si = f"""
-    SELECT
-      TRIM(NombreDeFantasia)             AS local,
-      ROUND(SUM(COALESCE(Litros, 0)), 2) AS litros
-    FROM `temple-brewery.Destileria.Ventas_Maestro_Con_Cluster_Final`
-    WHERE LOWER(TRIM(Clusterizacion)) = 'cadena grupo temple'
-      AND REGEXP_CONTAINS(UPPER(TRIM(Producto)), r'GIN BOSQUE.*(500|750)')
-      AND FechaPedido >= DATE_SUB(CURRENT_DATE(), INTERVAL {weeks} WEEK)
-      AND FechaPedido < '{_CBL_SELLIN_CUTOFF}'
-    GROUP BY local
-    """
-
-    q_so = f"""
-    SELECT
-      TRIM(Establecimiento)    AS local,
-      ROUND(SUM(Gin_Total), 2) AS litros
-    FROM `temple-bar-439715.curated_database.curated_gin`
-    WHERE Fecha >= DATE_SUB(CURRENT_DATE(), INTERVAL {weeks} WEEK)
-    GROUP BY local
-    """
-
-    si_raw = {r.local: float(r.litros) for r in bq_dest.query(q_si).result(timeout=60)}
-    so_raw = {r.local: float(r.litros) for r in bq_temple.query(q_so).result(timeout=60)}
-
-    # Aplicar alias sell-in (None = excluir)
-    si_map: dict[str, float] = {}
-    for name, litros in si_raw.items():
-        canon = _SI_ALIAS.get(name, name)
-        if canon is None:
-            continue
-        si_map[canon] = si_map.get(canon, 0.0) + litros
-
-    # Sell-in desde el corte: Ventas_Maestro está congelada desde 2026-07-01, se completa con Contabilium
-    for (local, _wk), litros in _fetch_cbl_sellin_by_week_local(creds, r'GIN BOSQUE.*(500|750)').items():
-        si_map[local] = si_map.get(local, 0.0) + litros
-
-    # Aplicar alias sell-out
-    so_map: dict[str, float] = {}
-    for name, litros in so_raw.items():
-        canon = _SO_ALIAS.get(name, name.title())
-        so_map[canon] = so_map.get(canon, 0.0) + litros
-
-    all_locals = sorted(set(list(si_map) + list(so_map)))
-    result = []
-    for local in all_locals:
-        si = si_map.get(local, 0.0)
-        so = so_map.get(local, 0.0)
-        result.append({"local": local, "si": si, "so": so, "diff": round(si - so, 2)})
-
-    result.sort(key=lambda x: x["so"], reverse=True)
-    return result
 
 
 def fetch_sellinout_local_weekly(creds, weeks=12):
