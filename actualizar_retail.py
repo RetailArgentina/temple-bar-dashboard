@@ -1363,8 +1363,11 @@ def main():
               f"presetMeses={len(preset_meses)} keys")
 
         # Un solo paquete de datos para la plantilla (ver armado_tablero._PRODUCTORES)
-        from locales_cerrados import CERRADOS, validar as validar_cerrados
+        from locales_cerrados import CERRADOS, locales_sin_venta_no_cerrados, validar as validar_cerrados
         validar_cerrados()
+        for _m, _l, _dias in locales_sin_venta_no_cerrados(results["ultima_venta"], _date.today()):
+            print(f"  WARN LOCAL SIN VENTA: {_m} | {_l} lleva {_dias} días sin ventas y no figura "
+                  f"en locales_cerrados.py (si cerró, agregarlo ahí)")
         datos = {
             "ventas": data_for_insights.get('ventas', []),
             "cerrados": CERRADOS,
