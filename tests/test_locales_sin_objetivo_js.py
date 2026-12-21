@@ -8,22 +8,26 @@ from test_finanzas_js import run_dom_js  # noqa: E402
 
 SETUP = """
 const MN=["","Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
-const LATEST_MES_DATA="2026-09";
+const MENSUAL=[{mes:"2026-09",m:"Temple",fac:1,ord:1}];
 const LOCAL_MENSUAL=[];
+const OBJETIVOS={}, MTD=null, PD={}, LOC_COUNT_BY_MES={}, IPC=null, WTC_INFO=null;
+function hoyDatos(){return new Date(2026,9,15);}
 const STATE={periodo:"mes_actual",marca:"Temple",locMetric:"fac",locSort:"real"};
 const LOCALES_OBJ=[{b:"T",l:"SOHO",d:{"2026-09":[80,100,2000,2500]}},
                    {b:"T",l:"ROSARIO 3",d:{"2026-09":[44.4,0,889,0]}},
                    {b:"T",l:"CERRADO",d:{"2026-09":[0,0,0,0]}}];
-function getCustomMeses(){return [];}
 function fmtM1(v){return "$"+v;} function fmtN(v){return String(v);} function tNum1(v){return v.toFixed(1);}
 function tProgressBar(){return "";} function tPctCls(){return "";} function cmpVal(){return null;}
 function tDot(){return "";}
 buildLocalesTable();
 """
+# buildLocalesTable dibuja lo que calcula ventasLocales (VENTAS_CORE)
+FUNCIONES = ["ventasMesDe", "ventasDiasMes", "ventasMesYoy", "ventasMesesCustom", "ventasRitmo", "ventasLocales",
+             "ventasDatos", "buildLocalesTable"]
 
 
 def test_local_sin_objetivo_aparece_en_la_tabla_marcado_sin_objetivo(tmp_path):
-    r = run_dom_js(["buildLocalesTable"], SETUP,
+    r = run_dom_js(FUNCIONES, SETUP,
                    "[_els.localesTable.innerHTML,_els.localesSub.textContent,_els.localesNota.textContent]",
                    tmp_path)
     tabla, sub, nota = r
@@ -37,5 +41,5 @@ def test_local_sin_objetivo_aparece_en_la_tabla_marcado_sin_objetivo(tmp_path):
 
 def test_orden_por_cumplimiento_deja_sin_objetivo_al_final(tmp_path):
     setup = SETUP.replace('locSort:"real"', 'locSort:"pct"')
-    tabla = run_dom_js(["buildLocalesTable"], setup, "_els.localesTable.innerHTML", tmp_path)
+    tabla = run_dom_js(FUNCIONES, setup, "_els.localesTable.innerHTML", tmp_path)
     assert tabla.index("SOHO") < tabla.index("ROSARIO 3")
