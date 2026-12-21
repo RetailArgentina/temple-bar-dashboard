@@ -36,8 +36,7 @@ class Ficha:
     venta_litros: str               # expresión SQL de litros vendidos
     venta_filtro: str               # condición extra sobre la venta ("" = ninguna)
     alias_venta: dict               # Establecimiento (MAYÚSCULAS) → local (None = excluir)
-    # Herencia de las copias viejas, a igualar en commits aparte:
-    corte_maestro: bool             # Ventas_Maestro solo antes del corte (Feriado Patagonia no lo aplicaba)
+    # Herencia de las copias viejas, a igualar en un commit aparte:
     estilo_local_semanal: str       # "bosque": 12 semanas, sin redondeo · "feriado": todas, redondeado
 
 
@@ -214,7 +213,7 @@ FICHAS: dict[str, Ficha] = {
         alias_maestro=_TEMPLE_SI_ALIAS, alias_contabilium=None,
         venta_tabla="temple-bar-439715.curated_database.curated_gin",
         venta_litros="SUM(Gin_Total)", venta_filtro="", alias_venta=_TEMPLE_SO_ALIAS,
-        corte_maestro=True, estilo_local_semanal="bosque",
+        estilo_local_semanal="bosque",
     ),
     "feriado_temple": Ficha(
         nombre="feriado_temple", cluster_maestro="cadena grupo temple",
@@ -222,7 +221,7 @@ FICHAS: dict[str, Ficha] = {
         alias_maestro=_TEMPLE_SI_ALIAS, alias_contabilium=None,
         venta_tabla="temple-bar-439715.curated_database.curated_feriado",
         venta_litros="SUM(Feriado_Total)", venta_filtro="", alias_venta=_FER_TEMPLE_SO_ALIAS,
-        corte_maestro=True, estilo_local_semanal="feriado",
+        estilo_local_semanal="feriado",
     ),
     "bosque_patagonia": Ficha(
         nombre="bosque_patagonia", cluster_maestro="cadena patagonia",
@@ -231,7 +230,7 @@ FICHAS: dict[str, Ficha] = {
         venta_tabla="patagonia-refugios.curated_database.curated_mix",
         venta_litros="SUM(Cantidad) * 0.05",                    # 50 ml de gin por trago
         venta_filtro=_en(_PAT_SO_PRODUCTS), alias_venta=_PAT_SO_ALIAS,
-        corte_maestro=True, estilo_local_semanal="bosque",
+        estilo_local_semanal="bosque",
     ),
     "feriado_patagonia": Ficha(
         nombre="feriado_patagonia", cluster_maestro="cadena patagonia",
@@ -241,7 +240,7 @@ FICHAS: dict[str, Ficha] = {
         venta_litros="SUM(COALESCE(tragos_total, 0)) * 0.12",   # 120 ml de vermú por trago
         venta_filtro=_en(_FER_PAT_SO_PRODUCTS) + " AND categoria = 'VERMUTH'",
         alias_venta=_PAT_SO_ALIAS,
-        corte_maestro=False, estilo_local_semanal="feriado",
+        estilo_local_semanal="feriado",
     ),
 }
 
@@ -338,6 +337,23 @@ _PERIODO = {
 }
 
 
+def sql_compra_maestro(ficha: Ficha, grano: str, n: int, por_local: bool, corte: str = CORTE_CONTABILIUM) -> str:
+    """Compra desde Ventas_Maestro, siempre antes del corte: desde ahí la compra sale de
+    Contabilium, y sin el corte una fila cargada en las dos fuentes se contaría dos veces."""
+    periodo, unidad = _PERIODO[grano]
+    local = "TRIM(NombreDeFantasia) AS local," if por_local else ""
+    return f"""
+        SELECT {periodo.format(col="FechaPedido")} AS periodo, {local}
+               ROUND(SUM(COALESCE(Litros, 0)), 2) AS litros
+        FROM `temple-brewery.Destileria.Ventas_Maestro_Con_Cluster_Final`
+        WHERE LOWER(TRIM(Clusterizacion)) = '{ficha.cluster_maestro}'
+          AND REGEXP_CONTAINS(UPPER(TRIM(Producto)), r'{ficha.producto}')
+          AND FechaPedido >= DATE_SUB(CURRENT_DATE(), INTERVAL {n} {unidad})
+          AND FechaPedido < '{corte}'
+        GROUP BY periodo{", local" if por_local else ""}
+        """
+
+
 class FuentesBigQuery:
     """Trae las filas de BigQuery. `cot_fc_cte` y `cluster_map` vienen del script de
     destilería (los usa también para otras pestañas): la CTE de pares COT→FC, para no
@@ -363,20 +379,7 @@ class FuentesBigQuery:
                 for r in self._cliente(proyecto).query(sql).result(timeout=60)]
 
     def compra_maestro(self, ficha, grano, n, por_local):
-        periodo, unidad = _PERIODO[grano]
-        local = "TRIM(NombreDeFantasia) AS local," if por_local else ""
-        corte = f"AND FechaPedido < '{self._corte}'" if ficha.corte_maestro else ""
-        sql = f"""
-        SELECT {periodo.format(col="FechaPedido")} AS periodo, {local}
-               ROUND(SUM(COALESCE(Litros, 0)), 2) AS litros
-        FROM `temple-brewery.Destileria.Ventas_Maestro_Con_Cluster_Final`
-        WHERE LOWER(TRIM(Clusterizacion)) = '{ficha.cluster_maestro}'
-          AND REGEXP_CONTAINS(UPPER(TRIM(Producto)), r'{ficha.producto}')
-          AND FechaPedido >= DATE_SUB(CURRENT_DATE(), INTERVAL {n} {unidad})
-          {corte}
-        GROUP BY periodo{", local" if por_local else ""}
-        """
-        return self._filas("temple-brewery", sql, por_local)
+        return self._filas("temple-brewery", sql_compra_maestro(ficha, grano, n, por_local, self._corte), por_local)
 
     def venta(self, ficha, grano, n, por_local):
         periodo, unidad = _PERIODO[grano]

@@ -40,7 +40,7 @@ def _ficha(**cambios):
         producto=r"FERIADO", alias_maestro={"Temple Monroe": "Barrio Chino + Monroe", "Trenque": None},
         alias_contabilium=None, venta_tabla="p.d.t", venta_litros="SUM(x)", venta_filtro="",
         alias_venta={"MONROE": "Barrio Chino + Monroe", "TAP ROOM": None},
-        corte_maestro=True, estilo_local_semanal="feriado",
+        estilo_local_semanal="feriado",
     )
     base.update(cambios)
     return Ficha(**base)
@@ -128,6 +128,15 @@ def test_compra_y_venta_del_mismo_local_quedan_en_una_fila_aunque_vengan_en_mayu
     # Contabilium trae "Temple Lab" y la venta "TEMPLE LAB": antes salían dos locales distintos.
     f = FuentesFalsas(contabilium={("Temple Lab", "2026-11-02"): 3.0}, venta=[("2026-11-02", "TEMPLE LAB", 1.0)])
     assert sio.local_semanal(_ficha(), f) == [{"w": "2026-11-02", "local": "Temple Lab", "si": 3.0, "so": 1.0}]
+
+
+# ── consultas ────────────────────────────────────────────────────────────────
+
+def test_la_compra_de_ventas_maestro_corta_donde_empieza_contabilium_en_todas_las_fichas():
+    for ficha in sio.FICHAS.values():
+        for grano in ("semana", "mes"):
+            sql = sio.sql_compra_maestro(ficha, grano, 14, True, corte="2026-07-01")
+            assert "FechaPedido < '2026-07-01'" in sql, (ficha.nombre, grano)
 
 
 # ── las 4 fichas ─────────────────────────────────────────────────────────────
