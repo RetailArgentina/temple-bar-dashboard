@@ -193,7 +193,63 @@ def test_calidad_sin_ultima_venta_devuelve_null(tmp_path):
     assert run_js(f"calidadDatos([],{HOY})", tmp_path) is None
 
 
-def _run_build_calidad(tmp_path, ultima_venta_js):
+# ── Datos faltantes de la corrida (calidad_retail.para_tablero → FALTANTES) en el mismo badge ──
+
+_F_IMP = {"etiqueta": "Objetivos", "nivel": "importante", "motivo": "falló la consulta"}
+_F_IMP2 = {"etiqueta": "Mismos días del mes", "nivel": "importante", "motivo": "datos incompletos"}
+_F_ACC = {"etiqueta": "Top 10", "nivel": "accesorio", "motivo": "vino vacío"}
+
+
+def _con_faltantes(tmp_path, uv, faltantes, hoy=HOY):
+    return run_js(f"calidadConFaltantes(calidadDatos({uv},{hoy}),{json.dumps(faltantes)})", tmp_path)
+
+
+def test_faltantes_sin_faltantes_no_cambia_nada(tmp_path):
+    uv = _uv(Temple=["2026-09-28"])
+    assert _con_faltantes(tmp_path, uv, []) == run_js(f"calidadDatos({uv},{HOY})", tmp_path)
+    assert run_js(f"calidadConFaltantes(calidadDatos({uv},{HOY}),null)", tmp_path)["estado"] == "fresh"
+
+
+def test_faltante_importante_pone_el_badge_naranja_y_lo_nombra(tmp_path):
+    r = _con_faltantes(tmp_path, _uv(Temple=["2026-09-28"]), [_F_IMP, _F_IMP2, _F_ACC])
+    assert r["estado"] == "warn"
+    assert r["texto"] == "Faltan datos: Objetivos · Mismos días del mes"
+    assert "Top 10" not in r["texto"]
+    # el detalle (tooltip) conserva la frescura y lista todo con su motivo
+    assert "Temple: 28/09" in r["detalle"]
+    assert "Objetivos (falló la consulta)" in r["detalle"] and "Top 10 (vino vacío)" in r["detalle"]
+
+
+def test_faltante_importante_con_datos_atrasados_suma_los_dos_avisos(tmp_path):
+    r = _con_faltantes(tmp_path, _uv(Temple=["2026-09-28"], Feriado=["2026-09-23"]), [_F_IMP])
+    assert r["estado"] == "stale"                       # no baja de rojo a naranja
+    assert r["texto"] == "Atrasado: Feriado hasta 23/09 · Faltan datos: Objetivos"
+
+
+def test_solo_accesorios_queda_en_el_detalle(tmp_path):
+    r = _con_faltantes(tmp_path, _uv(Temple=["2026-09-28"]), [_F_ACC])
+    assert r["estado"] == "fresh" and "Faltan" not in r["texto"]
+    assert "Top 10 (vino vacío)" in r["detalle"]
+
+
+def test_faltante_importante_sin_ultima_venta_igual_avisa(tmp_path):
+    r = run_js(f"calidadConFaltantes(null,{json.dumps([_F_IMP])})", tmp_path)
+    assert r["estado"] == "warn" and r["texto"] == "Faltan datos: Objetivos"
+    assert run_js(f"calidadConFaltantes(null,{json.dumps([_F_ACC])})", tmp_path) is None
+
+
+def test_build_calidad_muestra_los_faltantes_importantes(tmp_path):
+    cls, title, txt = _run_build_calidad(tmp_path, _uv(Temple=["2026-09-28"]), json.dumps([_F_IMP, _F_ACC]))
+    assert cls == "data-badge data-badge-warn"
+    assert txt == "Faltan datos: Objetivos" and "Top 10" in title
+
+
+def test_plantilla_declara_faltantes():
+    with open(TEMPLATE, encoding="utf-8") as f:
+        assert "const FALTANTES = __FALTANTES_JSON__;" in f.read()
+
+
+def _run_build_calidad(tmp_path, ultima_venta_js, faltantes_js="[]"):
     with open(TEMPLATE, encoding="utf-8") as f:
         html = f.read()
     fn = re.search(r"^function buildCalidadDatos\(.*?^\}\n", html, re.S | re.M)
@@ -203,7 +259,8 @@ def _run_build_calidad(tmp_path, ultima_venta_js):
            "const document={getElementById:id=>_els[id]||null};\n")
     script = tmp_path / "badge.js"
     script.write_text(dom + _bloque(html, "FINANZAS_CORE") + _bloque(html, "EXCEPCIONES_CORE") + fn.group(0)
-                      + f"const ULTIMA_VENTA={ultima_venta_js};buildCalidadDatos(new Date(2026,8,29));"
+                      + f"const ULTIMA_VENTA={ultima_venta_js};const FALTANTES={faltantes_js};"
+                      + "buildCalidadDatos(new Date(2026,8,29));"
                       + "console.log(JSON.stringify([_els.dataBadge.className,_els.dataBadge.title,"
                       + "_els.dataBadgeTxt.textContent]));", encoding="utf-8")
     out = ejecutar_node(script)
