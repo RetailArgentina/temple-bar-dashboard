@@ -828,8 +828,9 @@ function calidadConFaltantes(c, faltantes){
 }
 /* EXCEPCIONES_CORE:END */
 
-/* VENTAS_CORE:START — cuentas de la pestaña Ventas: banner de KPIs (ventasBanner) y tabla de
-   locales (ventasLocales). Funciones puras: reciben (datos, filtro, hoy) y no leen el DOM ni
+/* VENTAS_CORE:START — cuentas de la pestaña Ventas: banner de KPIs (ventasBanner), tabla de
+   locales (ventasLocales) y objetivos (ventasObjetivos: Plan de acción, Objetivos por marca y
+   Proyección cierre). Funciones puras: reciben (datos, filtro, hoy) y no leen el DOM ni
    variables globales. datos = {MENSUAL, LOCAL_MENSUAL, LOCALES_OBJ, OBJETIVOS, MTD, PD,
    LOC_COUNT_BY_MES, IPC} tal como los inyecta el pipeline; filtro = STATE (marca, periodo,
    fromMes, toMes, real, locMetric, locSort); hoy = hoyDatos(). Devuelven números y señales:
@@ -1445,11 +1446,9 @@ const TC = {slate:"#323E48",ink:"#231F20",white:"#F8F7F7",teal:"#18988B",pink:"#
             muted:"rgba(35,31,32,.62)",grid:"rgba(35,31,32,.08)"};
 const MES_LARGO=["","enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
 
-/* ── Avance esperado, barras de cumplimiento y chips de estado (sistema TEMPLE) ──
+/* ── Barras de cumplimiento y chips de estado (sistema TEMPLE) ──
    pct y esperado en %. El estado se mide contra el avance esperado del período:
    ≥ esperado = en ritmo · ≥ 85% del esperado = atención · debajo = bajo objetivo. */
-function tAvanceMes(d){ d=d||new Date(); const dim=new Date(d.getFullYear(),d.getMonth()+1,0).getDate(); return d.getDate()/dim*100; }
-function tAvanceAnio(d){ d=d||new Date(); const s=new Date(d.getFullYear(),0,1), e=new Date(d.getFullYear()+1,0,1); return (d-s)/(e-s)*100; }
 function tBarColor(pct,esp){ return pct>=esp?TC.teal:pct>=esp*0.8?TC.slate:TC.pink; }
 function tEstado(pct,esp){
   if(pct>=esp)      return {txt:"En ritmo",cls:"t-chip-pos"};
