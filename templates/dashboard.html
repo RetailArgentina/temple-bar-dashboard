@@ -1088,8 +1088,9 @@ function ventasLocales(datos, filtro, hoy){
     else                 filas.sort((a,b)=>b.sumR-a.sumR);
   }
 
-  // Resumen de facturación contra el ritmo esperado
-  const refP=esperadoMes!==null?esperadoMes:100;
+  // Resumen de facturación contra el avance esperado del PERÍODO, el mismo que marca la barra de
+  // cada local (antes usaba el del último mes: en "Todo"/YTD contaba "en ritmo" a locales atrasados)
+  const refP=esperadoPeriodo;
   const conObj=filas.filter(r=>!r.sinObj);
   const resumen={
     enRitmo:conObj.filter(r=>r.pctFac*100>=refP).length,

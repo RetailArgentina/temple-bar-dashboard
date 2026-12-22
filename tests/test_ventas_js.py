@@ -219,6 +219,14 @@ def test_locales_filtro_de_marca_y_feriado_sin_objetivos(tmp_path):
     assert fer["marcaSinObjetivos"] is True and fer["filas"] == []
 
 
+def test_locales_resumen_compara_contra_el_avance_del_periodo(tmp_path):
+    # nov cerrado + dic al día 20: se espera el 82% del período (50 de 61 días), no el 65% del mes.
+    # A 180/220 = 81,8% y B 85/110 = 77,3% están "en atención", como pinta la barra.
+    t = locales({"periodo": "todo"}, tmp_path)
+    assert t["meses"] == ["2026-11", "2026-12"]
+    assert t["resumen"] == {"enRitmo": 0, "atencion": 2, "bajo": 0, "sinObj": 1}
+
+
 def test_locales_personalizado(tmp_path):
     t = locales({"periodo": "custom", "fromMes": "2026-11", "toMes": "2026-12"}, tmp_path)
     assert t["meses"] == ["2026-11", "2026-12"] and t["parcial"] is True
