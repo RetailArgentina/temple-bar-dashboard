@@ -378,3 +378,32 @@ def test_fetch_objetivos_anota_las_filas_que_no_se_pudieron_leer(monkeypatch):
                          {"fila": 4, "marca": "Patagonia", "mes": "2026-12", "valor": "#REF!"}]
     # sin la lista (whatsapp_tools) sigue funcionando igual
     assert actualizar_retail.fetch_objetivos_data() == obj
+
+
+def test_fetch_objetivos_ignora_filas_rotas_de_locales_cerrados(monkeypatch):
+    # La pestaña oculta Objetivos_Temple_BQ es de solo lectura y arrastra locales cerrados hace
+    # años (Recoleta Junín, última venta 25/05/2025) con celdas #VALUE!: no son un faltante.
+    from unittest.mock import MagicMock
+    import actualizar_retail
+    filas = [["Local", "Mes", "Objetivo_Ordenes", "Objetivo_Facturacion",
+              "Objetivo_Ordenes_BQ", "Objetivo_Facturacion_BQ", "Marca"],
+             ["Recoleta Junin", "2026-11-01", "-", "#VALUE!", "#VALUE!", "#VALUE!", "Temple"],
+             ["Soho", "2026-11-01", "-", "#VALUE!", "#VALUE!", "#VALUE!", "Temple"],
+             ["Soho", "2026-12-01", "1600", "15000000", "1600", "15000000", "Temple"]]
+    servicio = MagicMock()
+    servicio.spreadsheets().values().get().execute.return_value = {"values": filas}
+    monkeypatch.setattr(actualizar_retail.os.path, "exists", lambda p: False)
+    monkeypatch.setattr("google.auth.default", lambda scopes=None: (None, None))
+    monkeypatch.setattr("googleapiclient.discovery.build", lambda *a, **k: servicio)
+    import locales_cerrados
+    monkeypatch.setitem(locales_cerrados.CERRADOS["locales"], "Temple|RECOLETA JUNIN", "2025-05-25")
+    salteadas = []
+    actualizar_retail.fetch_objetivos_data(None, salteadas)
+    assert salteadas == [{"fila": 3, "marca": "Temple", "local": "Soho", "mes": "2026-11", "valor": "#VALUE!"}]
+
+
+def test_recoleta_junin_figura_como_cerrado():
+    from datetime import date
+    from locales_cerrados import esta_cerrado
+    assert esta_cerrado("Temple", "RECOLETA JUNIN", date(2026, 11, 1))
+    assert not esta_cerrado("Temple", "RECOLETA", date(2026, 11, 1))

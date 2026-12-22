@@ -303,6 +303,16 @@ def fetch_objetivos_data(client=None, salteadas=None):
         try: return row[i].strip() if i < len(row) else ""
         except: return ""
 
+    idx_local = hl.get("local")   # opcional: solo para nombrar el local en los avisos
+
+    def _cerrado_en(marca, local, mes):
+        from datetime import date as _date
+        from locales_cerrados import esta_cerrado
+        try:
+            return esta_cerrado(marca, local, _date.fromisoformat(mes + "-01"))
+        except ValueError:
+            return False
+
     result_dict = {}
     for fila, row in enumerate(values[1:], start=2):   # fila 1 = encabezados
         marca = cell(row, idx_marca)
@@ -323,9 +333,19 @@ def fetch_objetivos_data(client=None, salteadas=None):
                 except ValueError:
                     return False
             valor = cell(row, idx_fac) if fac_s and not _es_num(fac_s) else cell(row, idx_ord)
-            print(f"\n    WARN Objetivos: fila {fila} ({marca} {mes}) no se pudo leer: {valor!r}")
+            local = cell(row, idx_local) if idx_local is not None else ""
+            # La pestaña es de solo lectura y arrastra locales cerrados con celdas rotas: si el
+            # local ya había cerrado en ese mes (locales_cerrados.py), no es un faltante.
+            if local and _cerrado_en(marca, local.upper(), mes):
+                print(f"\n    Objetivos: fila {fila} ({marca} {local} {mes}) ignorada, local cerrado")
+                continue
+            donde = f"{marca} {local} {mes}" if local else f"{marca} {mes}"
+            print(f"\n    WARN Objetivos: fila {fila} ({donde}) no se pudo leer: {valor!r}")
             if salteadas is not None:
-                salteadas.append({"fila": fila, "marca": marca, "mes": mes, "valor": valor})
+                s = {"fila": fila, "marca": marca, "mes": mes, "valor": valor}
+                if local:
+                    s["local"] = local
+                salteadas.append(s)
             continue
 
         # Acumular (SUM) — puede haber múltiples filas por marca+mes (una por local)

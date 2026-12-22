@@ -94,8 +94,9 @@ def evaluar(datos, errores):
     if "objetivos" not in {f["dato"] for f in faltantes}:
         salteadas = datos.get("objetivos_salteadas") or []
         if salteadas:
-            detalle = ", ".join(f"fila {s['fila']} ({s.get('marca', '?')} {s.get('mes', '?')}: {s.get('valor', '')})"
-                                for s in salteadas[:5])
+            detalle = ", ".join(
+                f"fila {s['fila']} ({' '.join(x for x in (s.get('marca', '?'), s.get('local'), s.get('mes', '?')) if x)}"
+                f": {s.get('valor', '')})" for s in salteadas[:5])
             mas = f" y {len(salteadas) - 5} más" if len(salteadas) > 5 else ""
             anotar("objetivos", "incompleto",
                    (f"{len(salteadas)} filas de la planilla no se pudieron leer" if len(salteadas) > 1

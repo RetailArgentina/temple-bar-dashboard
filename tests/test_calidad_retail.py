@@ -121,6 +121,13 @@ def test_filas_de_la_planilla_de_objetivos_que_no_se_leyeron():
     assert f["dato"] == "objetivos" and "2 filas" in f["motivo"] and "fila 37" in f["motivo"]
 
 
+def test_fila_salteada_nombra_el_local_si_lo_hay():
+    salteadas = [{"fila": 180, "marca": "Temple", "local": "Soho", "mes": "2026-11", "valor": "#VALUE!"}]
+    [f] = cr.evaluar(completos(objetivos_salteadas=salteadas), {})["faltantes"]
+    assert "1 fila de la planilla no se pudo leer" in f["motivo"]
+    assert "fila 180 (Temple Soho 2026-11: #VALUE!)" in f["motivo"]
+
+
 def test_faltantes_ordenados_por_gravedad():
     v = cr.evaluar(completos(turnos=[], objetivos={}, ventas=[]), {})
     assert [f["nivel"] for f in v["faltantes"]] == ["obligatorio", "importante", "accesorio"]
