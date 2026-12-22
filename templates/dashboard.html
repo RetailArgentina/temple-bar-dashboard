@@ -1136,6 +1136,96 @@ function ventasLocales(datos, filtro, hoy){
   return {meses:sel, parcial, ultimoMes:ult, ritmo:{dias, avanceMes, esperadoMes, esperadoPeriodo},
           filas, resumen, marcaSinObjetivos:false, sinObjetivosPeriodo:false, desdeObj:mo.desde, recortado:mo.recortado};
 }
+/* Objetivos: Plan de acción, Objetivos por marca y Proyección cierre. Siempre el mes y el año de
+   `hoy` (la fecha de los datos): no miran el período ni nominal/real (los objetivos son nominales).
+   null si la marca del filtro no tiene objetivos cargados. Si no:
+   - marcas: las del filtro con objetivos (con "todas", las que tienen algún mes cargado);
+   - anio {anio, diasRest (al 31/12), esperado (% del año transcurrido)};
+   - mes: el último mes con objetivo y con venta, {mes, y, mo, diasMes, diasTrans, diasRest,
+     abierto (con datos hasta el último día el mes ya está cerrado), esperado (%)}; null si ningún
+     mes con objetivo tiene venta (entonces porMarca = []);
+   - porMarca [{marca, conMes (objetivo o venta en el mes; si no, la marca cerró),
+     mes {obj, real, ord, falta, pct, ritmoAct, ritmoNec, brecha, pctBrecha, ordDia, ticket ($),
+     ordExtraDia, deltaTicket ($)}, anio {obj, real, falta, pct, ritmoNec}}]. El año suma los meses
+     con objetivo de cualquier marca del filtro;
+   - proyeccion: real del año + objetivo de los días que faltan del mes en curso + objetivo de los
+     meses sin datos, todo al 100% (antes del prorrateo, noviembre con 10 días de venta daba −8,4% en
+     vez de ~−2%): {obj, real, mesesConDatos, restoMes {mo, dias, obj}, pendientes {meses, obj},
+     valor, dif, pct (%)}; null sin meses con objetivo.
+   pct en fracción salvo proyeccion.pct. Montos en $M. */
+function ventasObjetivos(datos, filtro, hoy){
+  const M=datos.MENSUAL, OBJ=datos.OBJETIVOS||{};
+  const conObj=Object.keys(OBJ).filter(k=>Object.keys(OBJ[k]||{}).length>0);
+  const marcas=filtro.marca==="todas"?conObj:(OBJ[filtro.marca]?[filtro.marca]:[]);
+  if(!marcas.length) return null;
+  const mensualMeses=new Set(M.map(r=>r.mes));
+  const objDe=(marca,mes)=>OBJ[marca]&&OBJ[marca][mes];
+  const fila=(mes,marca)=>M.find(r=>r.mes===mes&&r.m===marca);
+  const allMonths=[...new Set(marcas.flatMap(k=>Object.keys(OBJ[k])))].sort();
+  const Y=hoy.getFullYear(), currentYear=Y.toString();
+  const yearMonths=allMonths.filter(m=>m.startsWith(currentYear));
+  const ini=new Date(Y,0,1), fin=new Date(Y+1,0,1);
+  const anio={anio:currentYear, diasRest:Math.max(0,Math.floor((new Date(Y,11,31)-hoy)/(1000*60*60*24))),
+              esperado:(hoy-ini)/(fin-ini)*100};
+
+  let mes=null, porMarca=[];
+  const monthsWithReal=allMonths.filter(m=>mensualMeses.has(m));
+  if(monthsWithReal.length){
+    const latestMes=monthsWithReal[monthsWithReal.length-1];
+    const todayMes=Y+"-"+String(hoy.getMonth()+1).padStart(2,"0");
+    const [y,mo]=latestMes.split("-").map(Number);
+    const diasMes=new Date(y,mo,0).getDate();
+    const abierto=latestMes===todayMes&&hoy.getDate()<diasMes;
+    const diasTrans=abierto?hoy.getDate():diasMes, diasRest=abierto?diasMes-diasTrans:0;
+    mes={mes:latestMes, y, mo, diasMes, diasTrans, diasRest, abierto, esperado:abierto?diasTrans/diasMes*100:100};
+    porMarca=marcas.map(marca=>{
+      const o=objDe(marca,latestMes), r=fila(latestMes,marca);
+      const obj=o?o.obj_fac:0, real=r?r.fac:0, ord=r?r.ord:0;
+      const falta=Math.max(0,obj-real);
+      const ritmoNec=diasRest>0?falta/diasRest:0, ritmoAct=diasTrans>0?real/diasTrans:0;
+      const brecha=ritmoNec-ritmoAct;
+      const ordDia=diasTrans>0?ord/diasTrans:0, ticket=ord>0?(real*1e6)/ord:0;
+      // lo que hay que vender POR DÍA solo para cubrir lo que falta (no depende del ritmo actual)
+      const gapDia=diasRest>0?falta*1e6/diasRest:0;
+      let objA=0, realA=0;
+      yearMonths.forEach(m=>{
+        const md=objDe(marca,m); if(md) objA+=md.obj_fac;
+        if(mensualMeses.has(m)){ const rr=fila(m,marca); if(rr) realA+=rr.fac; }
+      });
+      const faltaA=Math.max(0,objA-realA);
+      return {marca, conMes:(!!o&&o.obj_fac>0)||(!!r&&r.fac>0),
+        mes:{obj, real, ord, falta, pct:obj>0?real/obj:0, ritmoAct, ritmoNec, brecha,
+             pctBrecha:ritmoAct>0?brecha/ritmoAct:0, ordDia, ticket,
+             ordExtraDia:ticket>0&&diasRest>0?gapDia/ticket:0, deltaTicket:ordDia>0&&diasRest>0?gapDia/ordDia:0},
+        anio:{obj:objA, real:realA, falta:faltaA, pct:objA>0?realA/objA:0,
+              ritmoNec:anio.diasRest>0?faltaA/anio.diasRest:0}};
+    });
+  }
+
+  let proyeccion=null;
+  if(allMonths.length){
+    let obj=0, real=0;
+    yearMonths.forEach(m=>marcas.forEach(marca=>{
+      const md=objDe(marca,m); if(md) obj+=md.obj_fac;
+      if(mensualMeses.has(m)){ const rr=fila(m,marca); if(rr) real+=rr.fac; }
+    }));
+    const pend=yearMonths.filter(m=>!mensualMeses.has(m));
+    let objPend=0;
+    pend.forEach(m=>marcas.forEach(marca=>{ const md=objDe(marca,m); if(md) objPend+=md.obj_fac; }));
+    const hoyMes=currentYear+"-"+String(hoy.getMonth()+1).padStart(2,"0");
+    let objResto=0, diasResto=0;
+    if(mensualMeses.has(hoyMes)){
+      const dim=new Date(Y,hoy.getMonth()+1,0).getDate();
+      diasResto=Math.max(0,dim-hoy.getDate());
+      marcas.forEach(marca=>{ const md=objDe(marca,hoyMes); if(md) objResto+=md.obj_fac*diasResto/dim; });
+    }
+    const valor=real+objResto+objPend, dif=valor-obj;
+    proyeccion={obj, real, mesesConDatos:yearMonths.filter(m=>mensualMeses.has(m)).length,
+      restoMes:{mo:hoy.getMonth()+1, dias:diasResto, obj:objResto}, pendientes:{meses:pend.length, obj:objPend},
+      valor, dif, pct:obj>0?(dif/obj)*100:0};
+  }
+  return {marcas, anio, mes, porMarca, proyeccion};
+}
 /* VENTAS_CORE:END */
 
 /* Badge de frescura del encabezado; si ULTIMA_VENTA falló queda el que inyectó el pipeline. */
@@ -2281,67 +2371,19 @@ function fmtYoyLoc(cur, prev, lbl) {
 function buildObjetivosResumen(){
   const el=document.getElementById("objResumen");
   if(!el) return;
-
-  const allObjMarcas=Object.keys(OBJETIVOS).filter(k=>Object.keys(OBJETIVOS[k]||{}).length>0);
-  const marcasFiltro=STATE.marca==="todas"?allObjMarcas:(OBJETIVOS[STATE.marca]?[STATE.marca]:[]);
-  if(!marcasFiltro.length){el.innerHTML="";el.style.display="none";return;}
-
-  const allMonths=[...new Set(marcasFiltro.flatMap(k=>Object.keys(OBJETIVOS[k])))].sort();
-  if(!allMonths.length){el.innerHTML="";el.style.display="none";return;}
-
-  const mensualMeses=new Set(MENSUAL.map(r=>r.mes));
-  const today=hoyDatos();   // último día con datos: el 01/01 sigue mostrando el cierre del año anterior
-
-  // Totales anuales: obj = todos los meses del año en el sheet; real = solo meses con datos reales
-  const currentYear=today.getFullYear().toString();
-  const yearMonthsAll=allMonths.filter(m=>m.startsWith(currentYear));
-  let objAño=0,realAño=0;
-  yearMonthsAll.forEach(mes=>{
-    marcasFiltro.forEach(marca=>{
-      const md=OBJETIVOS[marca]&&OBJETIVOS[marca][mes];
-      if(md) objAño+=md.obj_fac;
-      if(mensualMeses.has(mes)){
-        const rr=MENSUAL.find(r=>r.mes===mes&&r.m===marca);
-        if(rr) realAño+=rr.fac;
-      }
-    });
-  });
-  const mesesConDatos=yearMonthsAll.filter(m=>mensualMeses.has(m)).length;
-
-  // Proyección cierre de año: real YTD + objetivos de meses aún sin datos reales
-  const mesesPendientes=yearMonthsAll.filter(m=>!mensualMeses.has(m));
-  let objPendiente=0;
-  mesesPendientes.forEach(mes=>{
-    marcasFiltro.forEach(marca=>{
-      const md=OBJETIVOS[marca]&&OBJETIVOS[marca][mes];
-      if(md) objPendiente+=md.obj_fac;
-    });
-  });
-  // Mes en curso: los días que faltan también se proyectan al 100% del objetivo (antes quedaban afuera
-  // y la proyección contaba noviembre con solo 10 días de venta: −8,4% en vez de ~−2%).
-  const _hoyMes=currentYear+"-"+String(today.getMonth()+1).padStart(2,"0");
-  let objRestoMes=0, diasRestoMes=0;
-  if(mensualMeses.has(_hoyMes)){
-    const dim=new Date(today.getFullYear(),today.getMonth()+1,0).getDate();
-    const diaDatos=today.getDate();
-    diasRestoMes=Math.max(0,dim-diaDatos);
-    marcasFiltro.forEach(marca=>{
-      const md=OBJETIVOS[marca]&&OBJETIVOS[marca][_hoyMes];
-      if(md) objRestoMes+=md.obj_fac*diasRestoMes/dim;
-    });
-  }
-  const proyeccion=realAño+objRestoMes+objPendiente;
-  const difProy=proyeccion-objAño;
-  const pctProy=objAño>0?(difProy/objAño)*100:0;
-
+  // Cuentas en VENTAS_CORE (ventasObjetivos); acá solo se dibuja
+  const v=ventasObjetivos(ventasDatos(), STATE, hoyDatos());   // último día con datos: el 01/01 sigue mostrando el cierre del año anterior
+  const p=v&&v.proyeccion;
+  if(!p){el.innerHTML="";el.style.display="none";return;}
+  const r=p.restoMes;
   el.style.display="";
-  el.innerHTML=`<div class="card-title">Proyección cierre ${currentYear}</div>
-    <div class="proj-val">${fmtM(proyeccion)}</div>
-    <div class="proj-row"><span>Objetivo anual</span><b>${fmtM(objAño)}</b></div>
-    <div class="proj-row"><span>Real YTD &middot; ${mesesConDatos} meses</span><b>${fmtM(realAño)}</b></div>
-    ${diasRestoMes>0?`<div class="proj-row"><span>Obj. resto de ${MN[today.getMonth()+1]} &middot; ${diasRestoMes} días</span><b>${fmtM(objRestoMes)}</b></div>`:""}
-    <div class="proj-row"><span>Obj. meses restantes &middot; ${mesesPendientes.length}</span><b>${fmtM(objPendiente)}</b></div>
-    <div class="proj-row"><span>Diferencia</span><b class="${difProy>=0?"pos-l":"neg-l"}">${difProy>=0?"+":"−"}${fmtM(Math.abs(difProy))} (${tPct(pctProy)})</b></div>
+  el.innerHTML=`<div class="card-title">Proyección cierre ${v.anio.anio}</div>
+    <div class="proj-val">${fmtM(p.valor)}</div>
+    <div class="proj-row"><span>Objetivo anual</span><b>${fmtM(p.obj)}</b></div>
+    <div class="proj-row"><span>Real YTD &middot; ${p.mesesConDatos} meses</span><b>${fmtM(p.real)}</b></div>
+    ${r.dias>0?`<div class="proj-row"><span>Obj. resto de ${MN[r.mo]} &middot; ${r.dias} días</span><b>${fmtM(r.obj)}</b></div>`:""}
+    <div class="proj-row"><span>Obj. meses restantes &middot; ${p.pendientes.meses}</span><b>${fmtM(p.pendientes.obj)}</b></div>
+    <div class="proj-row"><span>Diferencia</span><b class="${p.dif>=0?"pos-l":"neg-l"}">${p.dif>=0?"+":"−"}${fmtM(Math.abs(p.dif))} (${tPct(p.pct)})</b></div>
     <div class="proj-note">Asumiendo cumplimiento 100% en los días y meses restantes</div>`;
 }
 
