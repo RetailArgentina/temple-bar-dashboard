@@ -208,7 +208,8 @@ def _periodo_custom(desde, hasta, tmp_path):
     mensual = ",".join(f'{{mes:"{m}",m:"Temple",fac:1}}' for m in meses)
     setup = (f'const FIN_SERIE_DESDE="2025-02";const MENSUAL=[{mensual}];const STATE={{periodo:"custom",fromMes:"{desde}",toMes:"{hasta}"}};'
              'const PD={};')
-    return run_dom_js(["finSinPrimerMes", "finSerieComparable", "getCustomMeses", "finYoyMes", "finPeriodoActual"], setup,
+    return run_dom_js(["finSinPrimerMes", "finSerieComparable", "ventasMesesCustom", "getCustomMeses", "finYoyMes",
+                       "finPeriodoActual"], setup,
                       "finPeriodoActual()", tmp_path)
 
 
