@@ -904,7 +904,9 @@ function ventasBanner(datos, filtro, hoy){
     return r;
   };
   const cr=filtrar(meses);
-  let pr=filtrar(prevMeses), yr=filtrar(yoyMeses);
+  // Sin meses para comparar (período "Todo", o un rango que arranca en el primer mes) no hay
+  // comparación: filtrar(null) daría todo el histórico y la variación saldría +0% o −99%
+  let pr=prevMeses?filtrar(prevMeses):null, yr=yoyMeses?filtrar(yoyMeses):null;
   // Mes en curso parcial: comparar contra los mismos días (1..N) del mes anterior y del año anterior
   const mtdOn=!!(MTD&&meses&&meses.includes(MTD.mes));
   const mtdPrev=mtdOn&&meses.length===1&&!!prevMeses&&prevMeses.length===1&&prevMeses[0]===MTD.prev;
@@ -914,8 +916,7 @@ function ventasBanner(datos, filtro, hoy){
   if(mtdYoy) yr=swap(yr,MTD.yoy);
   // Nominal para el cumplimiento de objetivo; valores y comparaciones según nominal / real
   const facNom=suma(cr,"fac"), fac=suma(enV(cr),"fac"), ord=suma(cr,"ord");
-  pr=enV(pr); yr=enV(yr);
-  const pf=suma(pr,"fac"), po=suma(pr,"ord"), yf=suma(yr,"fac"), yo=suma(yr,"ord");
+  const totales=rows=>{ if(!rows) return null; rows=enV(rows); const f=suma(rows,"fac"), o=suma(rows,"ord"); return {fac:f, ord:o, tick:tick(f,o)}; };
 
   // Same-store: solo locales presentes en ambos períodos (con mismos días si hay mes en curso)
   let sameStore=null;
@@ -984,8 +985,8 @@ function ventasBanner(datos, filtro, hoy){
     mtd:{on:mtdOn, prev:mtdPrev, yoy:mtdYoy, dia:MTD?MTD.dia:null, mesPrev:MTD?MTD.prev:null},
     ritmo:ventasRitmo(meses,hoy),
     actual:{fac, facNom, ord, tick:tick(fac,ord), tickNom:tick(facNom,ord)},
-    anterior:{fac:pf, ord:po, tick:tick(pf,po)},
-    anioAnt:{fac:yf, ord:yo, tick:tick(yf,yo)},
+    anterior:totales(pr),   // null = sin período anterior
+    anioAnt:totales(yr),    // null = sin año anterior
     sameStore,
     objetivo:{fac:oFac, ord:oOrd, tick:tick(oFac,oOrd)},
     objetivoAnual:{anio, fac:aFac, ord:aOrd, tick:tick(aFac,aOrd)},
@@ -1519,10 +1520,13 @@ function updateBannerKPI(){
       setCmp("k-"+id+"-ss","k-"+id+"-sss",0,null,"sin datos");
     }
   }
-  const a=v.actual, p=v.anterior, y=v.anioAnt, o=v.objetivo, oa=v.objetivoAnual, ss=v.sameStore;
+  const a=v.actual, o=v.objetivo, oa=v.objetivoAnual, ss=v.sameStore;
+  // Sin período anterior / año anterior (null) → "sin comparación" / "sin datos"
+  const p=v.anterior||{fac:null,ord:null,tick:null}, y=v.anioAnt||{fac:null,ord:null,tick:null};
+  const rnd=x=>x===null?null:Math.round(x);
   sk("fac",a.fac,p.fac,y.fac,o.fac,fmtM,fmtM,ss,esp,oa.fac>0?"Obj. "+oa.anio+": "+fmtM(oa.fac):"",a.facNom);
   sk("ord",a.ord,p.ord,y.ord,o.ord,fmtN,fmtN,ss,esp,oa.ord>0?"Obj. "+oa.anio+": "+fmtN(oa.ord):"");
-  sk("tick",Math.round(a.tick),Math.round(p.tick),Math.round(y.tick),Math.round(o.tick),fmtT,fmtT,ss,100,oa.tick>0?"Obj. "+oa.anio+": "+fmtT(Math.round(oa.tick)):"",a.ord>0?Math.round(a.tickNom):0);
+  sk("tick",Math.round(a.tick),rnd(p.tick),rnd(y.tick),Math.round(o.tick),fmtT,fmtT,ss,100,oa.tick>0?"Obj. "+oa.anio+": "+fmtT(Math.round(oa.tick)):"",a.ord>0?Math.round(a.tickNom):0);
   if(ventasReal()) document.getElementById("kpiNote").textContent+=" · "+ventasRealTxt();
 
   // Actualizar títulos dinámicos con año actual

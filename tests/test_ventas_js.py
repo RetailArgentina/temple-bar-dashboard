@@ -145,6 +145,17 @@ def test_banner_personalizado_sin_anio_anterior(tmp_path):
     assert b["yoyMeses"] is None and b["etiquetas"]["yoy"] == ""
 
 
+def test_banner_sin_periodo_para_comparar_no_compara_contra_todo_el_historico(tmp_path):
+    # "Todo" no tiene período anterior ni año anterior: antes sumaba todo MENSUAL y daba +0,0%
+    todo = banner({"periodo": "todo"}, tmp_path)
+    assert todo["actual"]["fac"] == pytest.approx(675)              # todo el histórico, eso sí
+    assert todo["anterior"] is None and todo["anioAnt"] is None
+    # Personalizado desde el primer mes con datos: sin anterior ni año anterior (antes daba −99%)
+    desde_inicio = banner({"periodo": "custom", "fromMes": "2025-11", "toMes": "2025-11"}, tmp_path)
+    assert desde_inicio["prevMeses"] is None and desde_inicio["anterior"] is None
+    assert desde_inicio["yoyMeses"] is None and desde_inicio["anioAnt"] is None
+
+
 def test_banner_mes_actual_sin_ventas_del_mes_avisa_fallback(tmp_path):
     b = banner({}, tmp_path, hoy="new Date(2027,0,3)")
     assert b["fallback"] == {"mesDatos": "2026-12", "mesHoy": "2027-01"}
