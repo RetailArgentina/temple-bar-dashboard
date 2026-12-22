@@ -244,3 +244,61 @@ def test_locales_personalizado(tmp_path):
     assert t["ritmo"]["esperadoPeriodo"] == pytest.approx(50 / 61 * 100)
     a = t["filas"][0]
     assert a["sumR"] == 180 and a["proy"] == pytest.approx(110 + 70 * 31 / 20)
+
+
+# ── Meses de la tabla de locales por período (los mismos que el banner) ─────────────────────
+# D2: objetivos también en enero (como la planilla real, que arranca en ene-26) y los
+# períodos del banner (PD) para Últ. 3/6 meses e YTD.
+D2 = ("Object.assign({},D,{LOCALES_OBJ:[{b:'P',l:'A',d:Object.assign({'2026-01':[50,50,500,500]},"
+      "D.LOCALES_OBJ[0].d)}].concat(D.LOCALES_OBJ.slice(1)),"
+      "PD:Object.assign({},D.PD,{ultimos_3m:{meses:['2026-10','2026-11','2026-12']},"
+      "ultimos_6m:{meses:['2026-07','2026-08','2026-09','2026-10','2026-11','2026-12']},"
+      "ytd:{meses:['2026-01','2026-10','2026-11','2026-12']}})})")
+
+
+def meses_obj(filtro, tmp_path, datos=D2):
+    f = json.dumps({"marca": "todas", **filtro})
+    return run_js(f"(()=>{{const X={datos};return ventasMesesObjetivo(X,{f},"
+                  f"[...new Set(X.LOCALES_OBJ.flatMap(r=>Object.keys(r.d)))].sort());}})()", tmp_path)
+
+
+def test_meses_objetivo_ultimos_3_y_6_son_los_del_banner(tmp_path):
+    t3 = meses_obj({"periodo": "ultimos_3m"}, tmp_path)
+    assert t3["meses"] == ["2026-11", "2026-12"]          # oct sin objetivo cargado
+    assert t3["recortado"] is True and t3["sinObjetivos"] is False and t3["desde"] == "2026-01"
+    assert meses_obj({"periodo": "ultimos_6m"}, tmp_path)["meses"] == ["2026-11", "2026-12"]
+    ytd = meses_obj({"periodo": "ytd"}, tmp_path)
+    assert ytd["meses"] == ["2026-01", "2026-11", "2026-12"]
+
+
+def test_meses_objetivo_mes_actual_anterior_y_todo_como_antes(tmp_path):
+    assert meses_obj({"periodo": "mes_actual"}, tmp_path)["meses"] == ["2026-12"]
+    assert meses_obj({"periodo": "mes_anterior"}, tmp_path)["meses"] == ["2026-11"]
+    todo = meses_obj({"periodo": "todo"}, tmp_path)
+    assert todo["meses"] == ["2026-01", "2026-11", "2026-12"]   # sin el 2027-01 futuro
+    assert todo["recortado"] is False and todo["desde"] == "2026-01"
+
+
+def test_meses_objetivo_rango_sin_objetivos_queda_vacio(tmp_path):
+    r = meses_obj({"periodo": "custom", "fromMes": "2025-11", "toMes": "2025-12"}, tmp_path)
+    assert r["meses"] == [] and r["sinObjetivos"] is True and r["desde"] == "2026-01"
+
+
+def test_meses_objetivo_rango_que_toca_2026_en_parte(tmp_path):
+    r = meses_obj({"periodo": "custom", "fromMes": "2025-12", "toMes": "2026-11"}, tmp_path)
+    assert r["meses"] == ["2026-11"] and r["recortado"] is True
+
+
+def test_locales_ultimos_3m_no_suma_todo_el_anio(tmp_path):
+    f = json.dumps({"marca": "todas", "periodo": "ultimos_3m", "locMetric": "fac", "locSort": "real"})
+    t = run_js(f"ventasLocales({D2},{f},{HOY})", tmp_path)
+    assert t["meses"] == ["2026-11", "2026-12"]
+    a = [x for x in t["filas"] if x["l"] == "A"][0]
+    assert a["sumR"] == 180                                 # sin los 50 de enero
+    assert t["recortado"] is True and t["desdeObj"] == "2026-01"
+
+
+def test_locales_rango_sin_objetivos_no_cae_al_anio(tmp_path):
+    t = locales({"periodo": "custom", "fromMes": "2025-11", "toMes": "2025-12"}, tmp_path)
+    assert t["meses"] == [] and t["filas"] == [] and t["resumen"] is None
+    assert t["sinObjetivosPeriodo"] is True and t["desdeObj"] == "2026-11"
