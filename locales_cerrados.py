@@ -24,6 +24,7 @@ CERRADOS = {
         "Patagonia|SFE - ROSARIO LA FLORIDA": "2026-10-12",
         "Temple|GUEMES": "2026-12-16",
         "Temple|PINAMAR": "2026-04-04",
+        "Temple|RECOLETA JUNIN": "2025-05-25",   # sigue en la planilla de Objetivos (solo lectura)
     },
 }
 
