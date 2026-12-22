@@ -16,7 +16,7 @@ reseñas a largo plazo.
 
 Detección de alertas: mantiene un doc chico por local en Firestore
 (colección google_reviews_last_seen) con las keys de reseñas ya vistas.
-Reseñas nuevas con rating <= 2 marcan is_alert=True para ese local.
+Reseñas nuevas con rating <= 3 marcan is_alert=True para ese local.
 
 Uso:
     python -X utf8 google_reviews_sync.py --test-mode --no-upload
@@ -233,6 +233,10 @@ def get_rating_historial(client, local, dias=90):
 
 
 # ── Detección de reseñas negativas nuevas (alerta) ──────────────────────────
+# Una reseña es "negativa" (alerta + doc de gestión) con esta nota o menos. Era 2; pasó a 3 el
+# 22/12/2026 por pedido de Agustina (tablero de franquiciados). Solo se juntan desde esa fecha:
+# Google devuelve las últimas 5 reseñas por local, no hay forma de recuperar las 3★ anteriores.
+UMBRAL_NEGATIVA = 3
 def _normalize_local_key(local):
     return "".join(c if c.isalnum() else "_" for c in (local or "").strip().lower())
 
@@ -248,8 +252,8 @@ def _review_key(review):
 def check_alert_and_update_seen(db, local, reviews):
     """
     Devuelve (is_alert, new_negative_reviews):
-      - is_alert: True si hay al menos una reseña nueva con rating <= 2 no vista antes.
-      - new_negative_reviews: lista de reviews (dicts originales) nuevas con rating <= 2,
+      - is_alert: True si hay al menos una reseña nueva con rating <= UMBRAL_NEGATIVA (3) no vista antes.
+      - new_negative_reviews: lista de reviews (dicts originales) nuevas con rating <= UMBRAL_NEGATIVA,
         usada para crear docs de gestión en google_reviews_gestion (P2b).
     Actualiza (merge=True) el doc de seen_review_keys en Firestore.
     """
@@ -264,7 +268,7 @@ def check_alert_and_update_seen(db, local, reviews):
     for r in reviews:
         key = _review_key(r)
         rating = r.get("rating")
-        if key not in seen_keys and rating is not None and rating <= 2:
+        if key not in seen_keys and rating is not None and rating <= UMBRAL_NEGATIVA:
             is_alert = True
             new_negative_reviews.append(r)
         new_keys.add(key)
