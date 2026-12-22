@@ -1879,21 +1879,15 @@ function buildPotencialLocales(){
   // Meses con objetivo disponibles para esta marca (solo hasta hoy — futuro no tiene real)
   const allObjMonths=[...new Set(LOCALES_OBJ.filter(r=>r.b===bCode).flatMap(r=>Object.keys(r.d)))].sort();
   if(!allObjMonths.length){ emptyMsg("Sin objetivos cargados para este período"); return; }
-  const upToNow=allObjMonths.filter(m=>m<=LATEST_MES_DATA);
-  const useMonths=upToNow.length?upToNow:allObjMonths;
-  // Mapear STATE.periodo a claves de mes
-  let selMeses;
-  if(STATE.periodo==="custom"){
-    const cm=getCustomMeses();
-    selMeses=allObjMonths.filter(m=>cm.includes(m));
-  } else if(STATE.periodo==="mes_actual"){
-    selMeses=useMonths.slice(-1); // mes en curso (ej. abril)
-  } else if(STATE.periodo==="mes_anterior"){
-    selMeses=useMonths.length>=2?useMonths.slice(-2,-1):useMonths.slice(0,1);
-  } else {
-    selMeses=useMonths; // todo, ytd, ultimos_3m, ultimos_6m → hasta hoy
+  // Meses del período (los mismos que el banner y la tabla de locales: ventasMesesObjetivo)
+  const mo=ventasMesesObjetivo(ventasDatos(), STATE, allObjMonths);
+  if(mo.sinObjetivos){
+    const mesLbl0=m=>{const[y,mo2]=m.split("-");return MN[+mo2]+" "+y.slice(2);};
+    if(subEl) subEl.textContent="Locales con mayor brecha vs objetivo";
+    emptyMsg("Sin objetivos cargados para este período"+(mo.desde?` (hay desde ${mesLbl0(mo.desde)})`:""));
+    return;
   }
-  if(!selMeses.length) selMeses=useMonths;
+  const selMeses=mo.meses;
   // Días en el período y etiqueta dinámica
   const getDIM=m=>{const[y,mo]=m.split("-");return new Date(+y,+mo,0).getDate();};
   const daysInPeriod=selMeses.reduce((s,m)=>s+getDIM(m),0);
