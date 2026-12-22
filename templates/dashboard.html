@@ -1664,38 +1664,6 @@ function updateBannerKPI(){
 const MN=["","Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
 
 // Returns shared context for objetivo/planAccion functions (null = no data).
-function getMesContext(marcasFiltro,allObjMarcas){
-  const mensualMeses=new Set(MENSUAL.map(r=>r.mes));
-  const allMonths=[...new Set(marcasFiltro.flatMap(k=>Object.keys(OBJETIVOS[k])))].sort();
-  const monthsWithReal=allMonths.filter(m=>mensualMeses.has(m));
-  if(!monthsWithReal.length) return null;
-  const latestMes=monthsWithReal[monthsWithReal.length-1];
-  const today=hoyDatos();
-  const todayMes=today.getFullYear()+"-"+String(today.getMonth()+1).padStart(2,"0");
-  const [y,mo]=latestMes.split("-").map(Number);
-  const daysInMonth=new Date(y,mo,0).getDate();
-  // con datos hasta el último día del mes, el mes ya está cerrado
-  const isCurrentMonth=latestMes===todayMes&&today.getDate()<daysInMonth;
-  const daysElapsed=isCurrentMonth?today.getDate():daysInMonth;
-  const daysRemaining=isCurrentMonth?daysInMonth-daysElapsed:0;
-  const endOfYear=new Date(today.getFullYear(),11,31);
-  const daysRemainingAnio=Math.max(0,Math.floor((endOfYear-today)/(1000*60*60*24)));
-  const currentYear=today.getFullYear().toString();
-  const allBrandsForWeight=STATE.marca==="todas"?allObjMarcas:[STATE.marca];
-  const completedMonths=isCurrentMonth?monthsWithReal.slice(0,-1):monthsWithReal;
-  const histMonths=completedMonths.slice(-3);
-  const histByMarca={};let histTotal=0;
-  allBrandsForWeight.forEach(marca=>{
-    let bTotal=0;
-    histMonths.forEach(mes=>{const rr=MENSUAL.find(r=>r.mes===mes&&r.m===marca);if(rr) bTotal+=rr.fac;});
-    histByMarca[marca]=bTotal;histTotal+=bTotal;
-  });
-  let totalObjMes=0;
-  marcasFiltro.forEach(marca=>{const md=OBJETIVOS[marca]&&OBJETIVOS[marca][latestMes];if(md) totalObjMes+=md.obj_fac;});
-  const mesLabel=MN[mo]+" "+String(y).slice(2);
-  return {mensualMeses,allMonths,monthsWithReal,latestMes,today,y,mo,daysInMonth,isCurrentMonth,daysElapsed,daysRemaining,daysRemainingAnio,currentYear,histByMarca,histTotal,histMonths,totalObjMes,mesLabel};
-}
-
 function tChartDefaults(){
   if(typeof Chart==="undefined"||tChartDefaults.done) return;
   Chart.defaults.font.family='"Montserrat",system-ui,sans-serif';
@@ -2358,62 +2326,39 @@ function buildObjetivosResumen(){
 function buildObjetivosPorMarca(){
   const el=document.getElementById("objPorMarca");
   if(!el) return;
-  const allObjMarcas=Object.keys(OBJETIVOS).filter(k=>Object.keys(OBJETIVOS[k]||{}).length>0);
-  const marcasFiltro=STATE.marca==="todas"?allObjMarcas:(OBJETIVOS[STATE.marca]?[STATE.marca]:[]);
   const ttl=document.getElementById("objMarcaTitle"), nte=document.getElementById("objMarcaNote");
-  if(!marcasFiltro.length){el.innerHTML=`<div class="card empty">${STATE.marca} no tiene objetivos cargados</div>`;if(nte) nte.textContent="";return;}
-  const ctx=getMesContext(marcasFiltro,allObjMarcas);
-  if(!ctx){el.innerHTML="";return;}
-  const {mensualMeses,allMonths,latestMes,today,y,mo,daysInMonth,isCurrentMonth,
-    daysElapsed,daysRemaining,currentYear}=ctx;
+  // Cuentas en VENTAS_CORE (ventasObjetivos); acá solo se dibuja
+  const today=hoyDatos();
+  const v=ventasObjetivos(ventasDatos(), STATE, today);
+  if(!v){el.innerHTML=`<div class="card empty">${STATE.marca} no tiene objetivos cargados</div>`;if(nte) nte.textContent="";return;}
+  if(!v.mes){el.innerHTML="";return;}
+  const {mes:m, anio:a}=v, isCurrentMonth=m.abierto;
   const fmtML=v=>fmtM(v);
-  const espMes=isCurrentMonth?daysElapsed/daysInMonth*100:100;
-  const espAnio=tAvanceAnio(today);
+  const espMes=m.esperado, espAnio=a.esperado;
   const dd=String(today.getDate()).padStart(2,"0")+"/"+String(today.getMonth()+1).padStart(2,"0");
-  if(ttl) ttl.textContent="Objetivos por marca · "+MES_LARGO[mo]+" "+y;
-  if(nte) nte.textContent=isCurrentMonth?"Día "+daysElapsed+" de "+daysInMonth+" · "+daysRemaining+" días restantes":"Mes cerrado";
+  if(ttl) ttl.textContent="Objetivos por marca · "+MES_LARGO[m.mo]+" "+m.y;
+  if(nte) nte.textContent=isCurrentMonth?"Día "+m.diasTrans+" de "+m.diasMes+" · "+m.diasRest+" días restantes":"Mes cerrado";
   // Sin objetivo ni venta en el mes (marca cerrada, ej. Feriado desde 29/10): no mostrar la tarjeta
   // (antes decía "0% · $0 de $0 · Cumplido").
-  const conMes=marcasFiltro.filter(marca=>{
-    const o=OBJETIVOS[marca]&&OBJETIVOS[marca][latestMes], r=MENSUAL.find(x=>x.mes===latestMes&&x.m===marca);
-    return (o&&o.obj_fac>0)||(r&&r.fac>0);
-  });
-  el.innerHTML=conMes.map(marca=>{
-    const objMdMes=OBJETIVOS[marca]&&OBJETIVOS[marca][latestMes];
-    const targetMes=objMdMes?objMdMes.obj_fac:0;
-    const rrMes=MENSUAL.find(r=>r.mes===latestMes&&r.m===marca);
-    const realMes=rrMes?rrMes.fac:0;
-    const faltaMes=Math.max(0,targetMes-realMes);
-    const pctMes=targetMes>0?realMes/targetMes*100:0;
-    const necDia=daysRemaining>0?faltaMes/daysRemaining:0;
-    const ritmoAct=daysElapsed>0?realMes/daysElapsed:0;
-    const yearMonths=allMonths.filter(m=>m.startsWith(currentYear));
-    let objAño=0,realAño=0;
-    yearMonths.forEach(mes=>{
-      const md=OBJETIVOS[marca]&&OBJETIVOS[marca][mes];
-      if(md) objAño+=md.obj_fac;
-      if(mensualMeses.has(mes)){
-        const rr=MENSUAL.find(r=>r.mes===mes&&r.m===marca);
-        if(rr) realAño+=rr.fac;
-      }
-    });
-    const pctAño=objAño>0?realAño/objAño*100:0;
+  el.innerHTML=v.porMarca.filter(d=>d.conMes).map(d=>{
+    const dm=d.mes, marca=d.marca;
+    const pctMes=dm.pct*100, pctAño=d.anio.pct*100;
     return `<div class="card obj-card">
       <div class="obj-name">${tDot(marca)}${marca}</div>
       <div>
-        <div class="t-pbar-row"><span>Mes &middot; ${MES_LARGO[mo]}</span><b class="${tPctCls(pctMes,espMes)==="neg"?"neg":""}">${tNum1(pctMes)}%</b></div>
+        <div class="t-pbar-row"><span>Mes &middot; ${MES_LARGO[m.mo]}</span><b class="${tPctCls(pctMes,espMes)==="neg"?"neg":""}">${tNum1(pctMes)}%</b></div>
         ${tProgressBar(pctMes,espMes)}
-        <div class="t-pbar-note">${isCurrentMonth?"Esperado al día "+daysElapsed+": "+Math.round(espMes)+"%":"Mes cerrado"} &middot; ${fmtML(realMes)} de ${fmtML(targetMes)}</div>
+        <div class="t-pbar-note">${isCurrentMonth?"Esperado al día "+m.diasTrans+": "+Math.round(espMes)+"%":"Mes cerrado"} &middot; ${fmtML(dm.real)} de ${fmtML(dm.obj)}</div>
       </div>
       <div>
-        <div class="t-pbar-row"><span>Año &middot; ${currentYear}</span><b class="${tPctCls(pctAño,espAnio)==="neg"?"neg":""}">${tNum1(pctAño)}%</b></div>
+        <div class="t-pbar-row"><span>Año &middot; ${a.anio}</span><b class="${tPctCls(pctAño,espAnio)==="neg"?"neg":""}">${tNum1(pctAño)}%</b></div>
         ${tProgressBar(pctAño,espAnio)}
-        <div class="t-pbar-note">Esperado al ${dd}: ${Math.round(espAnio)}% &middot; ${fmtM(realAño)} de ${fmtM(objAño)}</div>
+        <div class="t-pbar-note">Esperado al ${dd}: ${Math.round(espAnio)}% &middot; ${fmtM(d.anio.real)} de ${fmtM(d.anio.obj)}</div>
       </div>
       <div class="obj-stats">
-        <div><div class="l">Falta mes</div><div class="v ${faltaMes>0?"neg":"pos"}">${faltaMes>0?fmtML(faltaMes):"Cumplido"}</div></div>
-        <div><div class="l">Nec./día</div><div class="v">${isCurrentMonth&&faltaMes>0?fmtML(necDia):"—"}</div></div>
-        <div><div class="l">Ritmo act.</div><div class="v muted">${fmtML(ritmoAct)}</div></div>
+        <div><div class="l">Falta mes</div><div class="v ${dm.falta>0?"neg":"pos"}">${dm.falta>0?fmtML(dm.falta):"Cumplido"}</div></div>
+        <div><div class="l">Nec./día</div><div class="v">${isCurrentMonth&&dm.falta>0?fmtML(dm.ritmoNec):"—"}</div></div>
+        <div><div class="l">Ritmo act.</div><div class="v muted">${fmtML(dm.ritmoAct)}</div></div>
       </div>
     </div>`;
   }).join("");
