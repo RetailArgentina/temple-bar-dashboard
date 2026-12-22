@@ -508,11 +508,7 @@ const MTD = __MTD_JSON__;
 function mtdPorMarca(mes){ return ventasMtdPorMarca(MTD, mes, STATE.marca); }
 /* "Hoy" según los datos: el pipeline trae hasta ayer, así que el avance esperado del mes
    se mide al último día con datos (MTD.dia), no al día del calendario (exigía un día de más). */
-function hoyDatos(){
-  const t=new Date();
-  if(MTD){ const [y,m]=MTD.mes.split("-"); if(+y===t.getFullYear()&&+m===t.getMonth()+1) return new Date(+y,+m-1,MTD.dia); }
-  return t;
-}
+function hoyDatos(){ return ventasHoy(MTD, MENSUAL, new Date()); } // último día con datos (VENTAS_CORE)
 // WTC (Uruguay): carga manual mensual convertida a ARS, ya sumada a MENSUAL/LOCAL_MENSUAL/LOCALES_OBJ
 // en el pipeline. Acá solo viene la info para la nota y los avisos (null si la plantilla no se inyectó).
 const WTC_INFO = __WTC_INFO_JSON__;
@@ -844,6 +840,19 @@ const VENTAS_LOCALES_RESPALDO = {P:36, T:26, F:2}; // si falta el conteo de loca
 function ventasMesDe(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); }
 function ventasDiasMes(mes){ const [y,m]=mes.split("-").map(Number); return new Date(y,m,0).getDate(); }
 function ventasMesYoy(mes){ const [y,m]=mes.split("-"); return (+y-1)+"-"+m; }
+/* Fecha de referencia de las cuentas de ritmo: el ÚLTIMO DÍA CON DATOS, no la fecha de la compu
+   (el 01/01, con ventas hasta el 31/12, los paneles anuales tomaban el año nuevo y salían en $ 0).
+   mtd = MTD ({mes, dia}), mensual = MENSUAL, ahora = fecha de la compu. Sin MTD y con el último
+   mes de datos ya terminado (build_mtd da None con el mes completo) es el último día de ese mes.
+   Si no se puede saber (sin datos, o MTD que falló con el mes abierto) queda `ahora`.
+   La frescura del badge NO usa esto: compara contra la fecha de quien mira. */
+function ventasHoy(mtd, mensual, ahora){
+  if(mtd&&mtd.mes&&mtd.dia){ const [y,m]=mtd.mes.split("-").map(Number); return new Date(y,m-1,mtd.dia); }
+  const ult=[...new Set((mensual||[]).map(r=>r.mes))].sort().pop();
+  const mesAhora=ahora.getFullYear()+"-"+String(ahora.getMonth()+1).padStart(2,"0");
+  if(ult&&ult<mesAhora){ const [y,m]=ult.split("-").map(Number); return new Date(y,m,0); }
+  return ahora;
+}
 /* Meses con datos de `mensual` entre `desde` y `hasta` (período personalizado). */
 /* Meses que usa un panel por local (tabla de locales, potencial) según el período: los mismos
    del banner (datos.PD, o el rango personalizado) que tengan objetivo cargado. objMeses = meses
@@ -1575,7 +1584,8 @@ function getMesContext(marcasFiltro,allObjMarcas){
   const todayMes=today.getFullYear()+"-"+String(today.getMonth()+1).padStart(2,"0");
   const [y,mo]=latestMes.split("-").map(Number);
   const daysInMonth=new Date(y,mo,0).getDate();
-  const isCurrentMonth=latestMes===todayMes;
+  // con datos hasta el último día del mes, el mes ya está cerrado
+  const isCurrentMonth=latestMes===todayMes&&today.getDate()<daysInMonth;
   const daysElapsed=isCurrentMonth?today.getDate():daysInMonth;
   const daysRemaining=isCurrentMonth?daysInMonth-daysElapsed:0;
   const endOfYear=new Date(today.getFullYear(),11,31);
@@ -2280,7 +2290,7 @@ function buildObjetivosResumen(){
   if(!allMonths.length){el.innerHTML="";el.style.display="none";return;}
 
   const mensualMeses=new Set(MENSUAL.map(r=>r.mes));
-  const today=new Date();
+  const today=hoyDatos();   // último día con datos: el 01/01 sigue mostrando el cierre del año anterior
 
   // Totales anuales: obj = todos los meses del año en el sheet; real = solo meses con datos reales
   const currentYear=today.getFullYear().toString();
@@ -2313,7 +2323,7 @@ function buildObjetivosResumen(){
   let objRestoMes=0, diasRestoMes=0;
   if(mensualMeses.has(_hoyMes)){
     const dim=new Date(today.getFullYear(),today.getMonth()+1,0).getDate();
-    const diaDatos=MTD&&MTD.mes===_hoyMes?MTD.dia:today.getDate();
+    const diaDatos=today.getDate();
     diasRestoMes=Math.max(0,dim-diaDatos);
     marcasFiltro.forEach(marca=>{
       const md=OBJETIVOS[marca]&&OBJETIVOS[marca][_hoyMes];
