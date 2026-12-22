@@ -44,6 +44,10 @@ SCRIPTS = [
             "--gcs-bucket", "temple-bar-dashboard-cache",
             "--output", os.path.join(_OUT_DIR, "super_dashboard_temple.html"),
         ],
+        # No corta el pipeline: si faltan datos obligatorios no publica (queda el tablero de
+        # ayer) y si faltan importantes publica con aviso; en los dos casos sale con error, la
+        # corrida termina roja y los demás tableros se actualizan igual (ver calidad_retail.py).
+        "critical": False,
     },
     {
         "label": "Producto",

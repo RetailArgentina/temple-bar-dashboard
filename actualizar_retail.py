@@ -233,7 +233,7 @@ def _months_range(end_mes, count):
 
 ## ── Objetivos desde BQ ───────────────────────────────────────────────────────
 
-def fetch_objetivos_data(client=None):
+def fetch_objetivos_data(client=None, salteadas=None):
     """
     Lee el Google Sheet de Objetivos directamente via Sheets API (bypass BQ external table).
     Devuelve dict con el formato que espera el JS:
@@ -241,6 +241,10 @@ def fetch_objetivos_data(client=None):
 
     obj_fac en millones (igual que MENSUAL.fac). obj_ord es count de órdenes.
     El service account debe tener acceso Viewer al Sheet.
+
+    salteadas: si se pasa una lista, se le agregan las filas de la planilla que no se pudieron
+    leer ({"fila", "marca", "mes", "valor"}; fila numerada como en la planilla). calidad_retail
+    las reporta: una celda #VALUE! ya dejó a una marca sin objetivos sin que nadie se enterara.
     """
     SHEET_ID   = "18gkS8YNGVpL0AlfQMemhtT3lOPeRRyORkkTvAoHi-YA"
     SHEET_NAME = "Objetivos_Temple_BQ"
@@ -300,7 +304,7 @@ def fetch_objetivos_data(client=None):
         except: return ""
 
     result_dict = {}
-    for row in values[1:]:
+    for fila, row in enumerate(values[1:], start=2):   # fila 1 = encabezados
         marca = cell(row, idx_marca)
         mes   = cell(row, idx_mes)[:7]   # normalizar a YYYY-MM
         fac_s = cell(row, idx_fac).replace(".", "").replace(",", ".")
@@ -312,6 +316,16 @@ def fetch_objetivos_data(client=None):
             obj_fac = round(float(fac_s) / 1e6) if fac_s else 0
             obj_ord = round(float(ord_s))         if ord_s else 0
         except ValueError:
+            def _es_num(s):
+                try:
+                    float(s)
+                    return True
+                except ValueError:
+                    return False
+            valor = cell(row, idx_fac) if fac_s and not _es_num(fac_s) else cell(row, idx_ord)
+            print(f"\n    WARN Objetivos: fila {fila} ({marca} {mes}) no se pudo leer: {valor!r}")
+            if salteadas is not None:
+                salteadas.append({"fila": fila, "marca": marca, "mes": mes, "valor": valor})
             continue
 
         # Acumular (SUM) — puede haber múltiples filas por marca+mes (una por local)
@@ -1261,6 +1275,7 @@ def main():
 
         # Fetch data (últimos 90 días para los gráficos)
         data = fetch_data(client, args.desde, args.hasta)
+        errores = {}   # consulta → mensaje; los evalúa calidad_retail antes de publicar
 
         # Fetch 24-month history for YoY insights (lightweight aggregation)
         # Merge with the 90-day data so insights generator has full history
@@ -1277,6 +1292,7 @@ def main():
         except Exception as exc:
             print(f"  ⚠ Historical fetch failed: {exc} — insights will use 90-day window only.")
             data_for_insights = data
+            errores["historico"] = str(exc)
 
         # Fetch data para los arrays JS dinámicos — queries independientes en paralelo
         print("\n── Fetching JS dynamic arrays (paralelo) ───────────────────────────")
@@ -1294,15 +1310,17 @@ def main():
                         _time.sleep(3)
                     else:
                         print(f"  ⚠ {label} falló: {exc}")
+                        errores[label] = str(exc)
                         return fallback() if callable(fallback) else fallback
 
+        objetivos_salteadas = []   # filas de la planilla de Objetivos que no se pudieron leer
         tasks = {
             "mensual":    lambda: fetch_mensual_data(client),
             "turnos":     lambda: fetch_turnos_data(client),
             "canal":      lambda: fetch_canal_data(client),
             "top10":      lambda: fetch_top10_base(client),
             "loc_count":  lambda: fetch_loc_count_by_mes(client),
-            "objetivos":  lambda: fetch_objetivos_data(client),
+            "objetivos":  lambda: fetch_objetivos_data(client, objetivos_salteadas),
             "royalty":    lambda: fetch_royalty_data(),
             "locales_obj": lambda: fetch_locales_obj(client),
             "local_mensual": lambda: fetch_local_mensual_data(client),
@@ -1331,9 +1349,15 @@ def main():
         local_mensual_rows = results["local_mensual"] or []
         ipc_data         = results["ipc"]
 
-        # Calcular estructuras derivadas
-        if not mensual_rows:
-            print("ERROR: MENSUAL sin datos — abortando para no publicar tablero vacío")
+        # ¿Llegó todo? (calidad_retail: obligatorio no publica; importante publica en rojo)
+        import calidad_retail
+        veredicto = calidad_retail.evaluar(
+            {**results, "ventas": data.get("ventas"), "objetivos_salteadas": objetivos_salteadas}, errores)
+        print("\n── Calidad de datos ──────────────────────────────────────────────")
+        for _linea in calidad_retail.resumen(veredicto):
+            print(f"  {_linea}")
+        if not veredicto["publicar"]:
+            print("ERROR: faltan datos obligatorios — no se publica (queda el tablero anterior)")
             sys.exit(1)
 
         # WTC (Uruguay, carga manual): se suma antes de compute_pd/compute_preset_meses
@@ -1377,6 +1401,7 @@ def main():
             "locales_obj": locales_obj_data, "loc_count": loc_count_by_mes, "dias": dias_data,
             "local_mensual": local_mensual_rows, "ipc": ipc_data,
             "ultima_venta": results["ultima_venta"], "wtc_info": wtc_info, "mtd": results["mtd"],
+            "faltantes": calidad_retail.para_tablero(veredicto),
         }
         datos["insights_html"], datos["insights_date"] = _generar_insights(data_for_insights, ipc_data)
         generate_html_from_file(datos, args.output)
@@ -1389,6 +1414,12 @@ def main():
         print(f"\n Dashboard actualizado: {args.output}")
         if public_url:
             print(f"  URL: {public_url}")
+        if veredicto["rojo"]:
+            # Publicado, pero con datos importantes faltantes: la corrida tiene que salir roja
+            # (mail de GitHub). actualizar_todo.py sigue con los demás tableros.
+            faltan = ", ".join(f["etiqueta"] for f in veredicto["faltantes"] if f["nivel"] == "importante")
+            print(f"ERROR: publicado con datos importantes faltantes: {faltan}")
+            sys.exit(1)
 
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
