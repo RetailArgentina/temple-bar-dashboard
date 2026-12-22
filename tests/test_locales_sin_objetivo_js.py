@@ -22,8 +22,8 @@ function tDot(){return "";}
 buildLocalesTable();
 """
 # buildLocalesTable dibuja lo que calcula ventasLocales (VENTAS_CORE)
-FUNCIONES = ["ventasMesDe", "ventasDiasMes", "ventasMesYoy", "ventasMesesCustom", "ventasRitmo", "ventasLocales",
-             "ventasDatos", "buildLocalesTable"]
+FUNCIONES = ["ventasMesDe", "ventasDiasMes", "ventasMesYoy", "ventasMesesCustom", "ventasMesesObjetivo",
+             "ventasRitmo", "ventasLocales", "ventasDatos", "buildLocalesTable"]
 
 
 def test_local_sin_objetivo_aparece_en_la_tabla_marcado_sin_objetivo(tmp_path):
@@ -37,6 +37,33 @@ def test_local_sin_objetivo_aparece_en_la_tabla_marcado_sin_objetivo(tmp_path):
     assert "sin objetivo" in fila
     assert sub.startswith("2 locales")
     assert "1 bajo objetivo" in nota and "1 sin objetivo cargado" in nota
+
+
+def _dibujar(tmp_path, state):
+    setup = SETUP.replace('const STATE={periodo:"mes_actual",marca:"Temple",locMetric:"fac",locSort:"real"};',
+                          "const STATE=" + state + ";")
+    return run_dom_js(FUNCIONES, setup,
+                      "[_els.localesTable.innerHTML,_els.localesSub.textContent,_els.localesNota.textContent]",
+                      tmp_path)
+
+
+def test_rango_sin_objetivos_muestra_mensaje_de_vacio(tmp_path):
+    tabla, sub, nota = _dibujar(tmp_path, '{periodo:"custom",fromMes:"2025-01",toMes:"2025-06",'
+                                          'marca:"Temple",locMetric:"fac",locSort:"real"}')
+    assert "Sin objetivos cargados para este período" in tabla and "Sep 26" in tabla
+    assert "SOHO" not in tabla
+    assert sub == "Sin datos" and nota == ""
+
+
+def test_todo_aclara_desde_cuando_hay_objetivos(tmp_path):
+    tabla, sub, nota = _dibujar(tmp_path, '{periodo:"todo",marca:"Temple",locMetric:"fac",locSort:"real"}')
+    assert "SOHO" in tabla
+    assert nota.startswith("Objetivos cargados desde Sep 26")
+
+
+def test_mes_actual_sin_nota_de_objetivos(tmp_path):
+    _, _, nota = _dibujar(tmp_path, '{periodo:"mes_actual",marca:"Temple",locMetric:"fac",locSort:"real"}')
+    assert "Objetivos cargados desde" not in nota
 
 
 def test_orden_por_cumplimiento_deja_sin_objetivo_al_final(tmp_path):
