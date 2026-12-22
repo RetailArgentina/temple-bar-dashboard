@@ -499,6 +499,7 @@ const LOCAL_MENSUAL = __LOCAL_MENSUAL_JSON__;
 const IPC = __IPC_JSON__;
 // Último día con venta por marca+local (60 días) para "Locales a mirar"; null si la consulta falló.
 const ULTIMA_VENTA = __ULTIMA_VENTA_JSON__;
+const FALTANTES = __FALTANTES_JSON__; // datos que faltaron en la corrida: [{etiqueta, nivel, motivo}]
 // Mes en curso parcial: venta por local de los días 1..dia del mes actual, del mes anterior (prev) y del
 // mismo mes del año anterior (yoy). null si el último mes está completo. Sirve para comparar "mismos días"
 // en vez de 10 días contra un mes entero (daba −65% con el negocio creciendo).
@@ -812,6 +813,23 @@ function calidadDatos(ultimaVenta, hoy){
   const detalle="Último día con venta — "+marcas.map(x=>`${x.m}: ${fmt(x.u)}`).join(" · ");
   return {estado, texto, detalle, marcas};
 }
+/* Suma al badge los datos que faltaron en la corrida (FALTANTES, de calidad_retail.py):
+   los importantes van al texto y lo ponen al menos naranja; todos van al detalle (tooltip).
+   c = calidadDatos(...) o null. Sin faltantes devuelve c tal cual. */
+function calidadConFaltantes(c, faltantes){
+  if(!faltantes||!faltantes.length) return c;
+  const imp=faltantes.filter(f=>f.nivel==="importante");
+  if(!c&&!imp.length) return null;
+  const lista="Faltaron en esta actualización — "+faltantes.map(f=>`${f.etiqueta} (${f.motivo})`).join(" · ");
+  const r=Object.assign({}, c||{estado:"warn", texto:"", detalle:"", marcas:[]});
+  r.detalle=r.detalle?r.detalle+"\n"+lista:lista;
+  if(imp.length){
+    const aviso="Faltan datos: "+imp.map(f=>f.etiqueta).join(" · ");
+    r.estado=r.estado==="stale"?"stale":"warn";
+    r.texto=c&&c.estado!=="fresh"?c.texto+" · "+aviso:aviso;
+  }
+  return r;
+}
 /* EXCEPCIONES_CORE:END */
 
 /* VENTAS_CORE:START — cuentas de la pestaña Ventas: banner de KPIs (ventasBanner) y tabla de
@@ -1107,7 +1125,8 @@ function ventasLocales(datos, filtro, hoy){
 /* Badge de frescura del encabezado; si ULTIMA_VENTA falló queda el que inyectó el pipeline. */
 function buildCalidadDatos(hoy){
   hoy=hoy||new Date();
-  const c=calidadDatos(ULTIMA_VENTA?ULTIMA_VENTA.filter(r=>!esCerrado(r.m,r.l,hoy)):null, hoy);
+  const c=calidadConFaltantes(
+    calidadDatos(ULTIMA_VENTA?ULTIMA_VENTA.filter(r=>!esCerrado(r.m,r.l,hoy)):null, hoy), FALTANTES);
   const el=document.getElementById("dataBadge"), txt=document.getElementById("dataBadgeTxt");
   if(!c||!el||!txt) return;
   el.className="data-badge data-badge-"+c.estado;
