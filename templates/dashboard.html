@@ -845,6 +845,25 @@ function ventasMesDe(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padSt
 function ventasDiasMes(mes){ const [y,m]=mes.split("-").map(Number); return new Date(y,m,0).getDate(); }
 function ventasMesYoy(mes){ const [y,m]=mes.split("-"); return (+y-1)+"-"+m; }
 /* Meses con datos de `mensual` entre `desde` y `hasta` (período personalizado). */
+/* Meses que usa un panel por local (tabla de locales, potencial) según el período: los mismos
+   del banner (datos.PD, o el rango personalizado) que tengan objetivo cargado. objMeses = meses
+   con objetivo, ordenados. "Todo" = todos los meses con objetivo hasta el último con ventas.
+   Devuelve {meses, desde (primer mes con objetivo), recortado (el período pedía meses sin
+   objetivo), sinObjetivos (ninguno de sus meses tiene objetivo)}. */
+function ventasMesesObjetivo(datos, filtro, objMeses){
+  const ultimo=[...new Set(datos.MENSUAL.map(r=>r.mes))].sort().pop()||"";
+  const hasta=objMeses.filter(m=>m<=ultimo), usar=hasta.length?hasta:objMeses;
+  const res=(meses,recortado)=>({meses, desde:objMeses[0]||null, recortado:!!recortado, sinObjetivos:!meses.length});
+  const p=filtro.periodo;
+  if(p==="mes_actual") return res(usar.slice(-1));
+  if(p==="mes_anterior") return res(usar.length>=2?usar.slice(-2,-1):usar.slice(0,1));
+  if(p==="todo") return res(usar);
+  const pedidos=p==="custom"?ventasMesesCustom(datos.MENSUAL,filtro.fromMes,filtro.toMes)
+                            :((datos.PD&&datos.PD[p])||{}).meses;
+  if(!pedidos) return res(usar);
+  const meses=objMeses.filter(m=>pedidos.includes(m));
+  return res(meses, meses.length<pedidos.length);
+}
 function ventasMesesCustom(mensual, desde, hasta){
   return [...new Set(mensual.map(r=>r.mes))].sort().filter(m=>m>=desde&&m<=hasta);
 }
@@ -1016,25 +1035,13 @@ function ventasBanner(datos, filtro, hoy){
 function ventasLocales(datos, filtro, hoy){
   const MC={P:"Patagonia", T:"Temple"};
   const LO=datos.LOCALES_OBJ, LM=datos.LOCAL_MENSUAL;
-  // Meses con objetivo, limitados al último mes con ventas (LOCALES_OBJ trae objetivos futuros)
-  const ultimoConDatos=[...new Set(datos.MENSUAL.map(r=>r.mes))].sort().pop()||"";
+  // Meses del período (los del banner) con objetivo cargado; LOCALES_OBJ trae objetivos futuros
   const allObj=[...new Set(LO.flatMap(r=>Object.keys(r.d)))].sort();
-  const hastaHoy=allObj.filter(m=>m<=ultimoConDatos);
-  const usar=hastaHoy.length?hastaHoy:allObj;
-  let sel;
-  if(filtro.periodo==="custom"){
-    const cm=ventasMesesCustom(datos.MENSUAL,filtro.fromMes,filtro.toMes);
-    sel=allObj.filter(m=>cm.includes(m));
-    if(!sel.length) sel=usar;
-  } else if(filtro.periodo==="mes_actual"){
-    sel=usar.slice(-1);
-  } else if(filtro.periodo==="mes_anterior"){
-    sel=usar.length>=2?usar.slice(-2,-1):usar.slice(0,1);
-  } else {
-    sel=usar; // todo, ytd, ultimos_3m, ultimos_6m → hasta hoy
-  }
-  if(!sel.length) sel=usar;
+  const mo=ventasMesesObjetivo(datos, filtro, allObj), sel=mo.meses;
   if(filtro.marca==="Feriado") return {meses:sel, parcial:false, ultimoMes:"", ritmo:null, filas:[], resumen:null, marcaSinObjetivos:true};
+  // Rango sin ningún mes con objetivo (ej. 2025): tabla vacía, no se cae a otro período
+  if(mo.sinObjetivos) return {meses:[], parcial:false, ultimoMes:"", ritmo:null, filas:[], resumen:null,
+                              marcaSinObjetivos:false, sinObjetivosPeriodo:true, desdeObj:mo.desde, recortado:false};
 
   let rows=LO;
   if(filtro.marca!=="todas"){ const b=filtro.marca==="Patagonia"?"P":"T"; rows=rows.filter(r=>r.b===b); }
@@ -1118,7 +1125,7 @@ function ventasLocales(datos, filtro, hoy){
     sinObj:filas.length-conObj.length};
 
   return {meses:sel, parcial, ultimoMes:ult, ritmo:{dias, avanceMes, esperadoMes, esperadoPeriodo},
-          filas, resumen, marcaSinObjetivos:false};
+          filas, resumen, marcaSinObjetivos:false, sinObjetivosPeriodo:false, desdeObj:mo.desde, recortado:mo.recortado};
 }
 /* VENTAS_CORE:END */
 
@@ -2167,9 +2174,15 @@ function buildLocalesTable() {
     tbl.innerHTML = '<tbody><tr><td colspan="9" class="empty">Feriado no tiene objetivos por local cargados.</td></tr></tbody>';
     sub.textContent = "Sin datos"; nota.textContent = ""; return;
   }
+  const mesLblL=m=>{const[y,mo]=m.split("-");return MN[+mo]+" "+y.slice(2);};
+  if (t.sinObjetivosPeriodo) {
+    tbl.innerHTML = `<tbody><tr><td colspan="9" class="empty">Sin objetivos cargados para este período${t.desdeObj?` (hay desde ${mesLblL(t.desdeObj)})`:""}.</td></tr></tbody>`;
+    sub.textContent = "Sin datos"; nota.textContent = ""; return;
+  }
+  // "Todo" y los períodos que piden meses sin objetivo: aclarar desde cuándo hay objetivos
+  const notaObj = (STATE.periodo==="todo"||t.recortado)&&t.desdeObj ? `Objetivos cargados desde ${mesLblL(t.desdeObj)} · ` : "";
   const selMeses = t.meses, isPartialMes = t.parcial, latestSelL = t.ultimoMes, computed = t.filas;
   const espPer = t.ritmo.esperadoPeriodo, paceEsp = t.ritmo.esperadoMes, dElapsed = t.ritmo.dias;
-  const mesLblL=m=>{const[y,mo]=m.split("-");return MN[+mo]+" "+y.slice(2);};
 
   const mt = STATE.locMetric;
   const periodoLabel=selMeses.length===0?"Sin datos":
@@ -2233,7 +2246,7 @@ function buildLocalesTable() {
   sub.textContent = `${computed.length} locales · ${mLabel} · ${periodoLabel}${metLabel}`;
   const parts=[`${res.enRitmo} en ritmo`,`${res.atencion} en atención`,`${res.bajo} bajo objetivo (facturación)`];
   if (res.sinObj) parts.push(`${res.sinObj} sin objetivo cargado`);
-  nota.textContent = (paceEsp!==null?`La línea vertical marca el avance esperado al día ${dElapsed} (${Math.round(espPer)}%) · `:"")
+  nota.textContent = notaObj + (paceEsp!==null?`La línea vertical marca el avance esperado al día ${dElapsed} (${Math.round(espPer)}%) · `:"")
     + parts.join(" · ")
     + (isPartialMes?` · *${mesLblL(latestSelL)} parcial: comparaciones y cierre estimado sobre el ritmo actual`:"");
 }
