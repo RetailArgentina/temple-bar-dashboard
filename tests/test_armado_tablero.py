@@ -68,6 +68,7 @@ def test_json_compacto_sin_espacios():
     ("__IPC_JSON__", "null"), ("__ULTIMA_VENTA_JSON__", "null"),
     ("__MTD_JSON__", "null"), ("__WTC_INFO_JSON__", "null"),
     ("__CERRADOS_JSON__", '{"marcas":{},"locales":{}}'),
+    ("__FALTANTES_JSON__", "[]"),
 ])
 def test_dato_faltante_usa_su_valor_de_respaldo(marcador, vacio):
     assert _armar("x=%s;" % marcador) == "x=%s;" % vacio

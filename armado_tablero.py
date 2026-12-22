@@ -98,6 +98,7 @@ _PRODUCTORES = [
     ("__LOCALES_OBJ_JSON__",      _con_respaldo("locales_obj", [])),
     ("__DIAS_JSON__",             _con_respaldo("dias", {})),
     ("__LOC_COUNT_BY_MES_JSON__", _con_respaldo("loc_count", {})),
+    ("__FALTANTES_JSON__",        _con_respaldo("faltantes", [])),   # calidad_retail.para_tablero
 ]
 
 MARCADORES = tuple(m for m, _ in _PRODUCTORES)

@@ -355,3 +355,26 @@ def test_plantilla_dashboard_tiene_marcador_ultima_venta():
     import os
     with open(os.path.join("templates", "dashboard.html"), encoding="utf-8") as f:
         assert "const ULTIMA_VENTA = __ULTIMA_VENTA_JSON__;" in f.read()
+
+
+def test_fetch_objetivos_anota_las_filas_que_no_se_pudieron_leer(monkeypatch):
+    # Una celda #VALUE! en la planilla se salteaba sin aviso (el 11/11 dejó a Temple sin objetivos)
+    from unittest.mock import MagicMock
+    import actualizar_retail
+    filas = [["Marca", "Mes", "Objetivo_Facturacion_BQ", "Objetivo_Ordenes_BQ"],
+             ["Temple", "2026-11-01", "#VALUE!", "1500"],
+             ["Temple", "2026-12-01", "15000000", "1600"],
+             ["Patagonia", "2026-12-01", "30000000", "#REF!"]]
+    servicio = MagicMock()
+    servicio.spreadsheets().values().get().execute.return_value = {"values": filas}
+    monkeypatch.setattr(actualizar_retail.os.path, "exists", lambda p: False)
+    monkeypatch.setattr("google.auth.default", lambda scopes=None: (None, None))
+    monkeypatch.setattr("googleapiclient.discovery.build", lambda *a, **k: servicio)
+    salteadas = []
+    obj = actualizar_retail.fetch_objetivos_data(None, salteadas)
+    assert obj["Temple"]["2026-12"]["obj_fac"] == 15
+    assert "2026-11" not in obj.get("Temple", {})
+    assert salteadas == [{"fila": 2, "marca": "Temple", "mes": "2026-11", "valor": "#VALUE!"},
+                         {"fila": 4, "marca": "Patagonia", "mes": "2026-12", "valor": "#REF!"}]
+    # sin la lista (whatsapp_tools) sigue funcionando igual
+    assert actualizar_retail.fetch_objetivos_data() == obj
