@@ -62,6 +62,7 @@ const MN=["","Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","
 const MENSUAL=[{mes:"2026-11",m:"Temple",fac:100,ord:1000},{mes:"2026-12",m:"Temple",fac:110,ord:1100}];
 const OBJETIVOS={Temple:{"2026-11":{obj_fac:90,obj_ord:900},"2026-12":{obj_fac:120,obj_ord:1200}}};
 const MTD=null;
+const LOCAL_MENSUAL=[], LOCALES_OBJ=[], PD={}, LOC_COUNT_BY_MES={}, IPC=null;   // los lee ventasDatos()
 const STATE={marca:"todas",periodo:"mes_actual"};
 function fmtM(v){return "$"+Math.round(v);} function tPct(v){return v.toFixed(1)+"%";}
 function hoyDatos(){ return ventasHoy(MTD, MENSUAL, new Date()); }
@@ -69,14 +70,14 @@ function hoyDatos(){ return ventasHoy(MTD, MENSUAL, new Date()); }
 
 
 def test_proyeccion_cierre_el_1_de_enero_muestra_el_anio_de_los_datos(tmp_path):
-    html = run_dom_js(["ventasHoy", "buildObjetivosResumen"], COMPU_1_ENE + DATOS_CIERRE + "buildObjetivosResumen();",
+    html = run_dom_js(["ventasHoy", "ventasObjetivos", "ventasDatos", "buildObjetivosResumen"], COMPU_1_ENE + DATOS_CIERRE + "buildObjetivosResumen();",
                       "_els.objResumen.innerHTML", tmp_path)
     assert "Proyección cierre 2026" in html
     assert "$210" in html and "$0" not in html.split("Objetivo anual")[1].split("</b>")[0]
 
 
 def test_contexto_del_mes_el_1_de_enero_es_diciembre_cerrado(tmp_path):
-    ctx = run_dom_js(["ventasHoy", "getMesContext"], COMPU_1_ENE + DATOS_CIERRE,
-                     '(c=>({mes:c.latestMes,actual:c.isCurrentMonth,anio:c.currentYear,restAnio:c.daysRemainingAnio,'
-                     'trans:c.daysElapsed}))(getMesContext(["Temple"],["Temple"]))', tmp_path)
+    ctx = run_dom_js(["ventasHoy", "ventasObjetivos"], COMPU_1_ENE + DATOS_CIERRE,
+                     '(o=>({mes:o.mes.mes,actual:o.mes.abierto,anio:o.anio.anio,restAnio:o.anio.diasRest,'
+                     'trans:o.mes.diasTrans}))(ventasObjetivos({MENSUAL,OBJETIVOS},STATE,hoyDatos()))', tmp_path)
     assert ctx == {"mes": "2026-12", "actual": False, "anio": "2026", "restAnio": 0, "trans": 31}

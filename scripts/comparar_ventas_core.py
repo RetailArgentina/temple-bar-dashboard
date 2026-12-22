@@ -11,6 +11,7 @@ Uso:
     python -X utf8 scripts/comparar_ventas_core.py                       # baja prod de GCS (lectura)
     python -X utf8 scripts/comparar_ventas_core.py --prod tablero.html   # HTML ya bajado
     python -X utf8 scripts/comparar_ventas_core.py --base main --hoy 2026-12-21
+    python -X utf8 scripts/comparar_ventas_core.py --funciones buildPlanAccion,buildObjetivosResumen,buildObjetivosPorMarca
 Sale con código 1 si hay diferencias.
 """
 import argparse
@@ -130,11 +131,11 @@ def valores_de_prod(plantilla_js, prod_js):
     return valores
 
 
-def armar(plantilla_html, valores, ahora_ms):
+def armar(plantilla_html, valores, ahora_ms, funciones=FUNCIONES):
     js = script_principal(plantilla_html)
     js = MARCADOR.sub(lambda m: valores.get(m.group(0), "null"), js)
     return (ARNES_PRE % {"ahora": ahora_ms} + js
-            + ARNES_POST % {"funciones": json.dumps(FUNCIONES)})
+            + ARNES_POST % {"funciones": json.dumps(funciones)})
 
 
 def correr(js, nombre, carpeta):
@@ -172,7 +173,11 @@ def main():
     ap.add_argument("--base", default="main", help="rama o commit de la versión 'antes' (default: main)")
     ap.add_argument("--hoy", default=dt.date.today().isoformat(), help="fecha simulada AAAA-MM-DD (default: hoy)")
     ap.add_argument("--mostrar", type=int, default=15, help="cuántas diferencias detallar")
+    ap.add_argument("--funciones", default=",".join(FUNCIONES),
+                    help="funciones de dibujo a comparar, separadas por coma (default: banner y tabla). "
+                         "Objetivos: buildPlanAccion,buildObjetivosResumen,buildObjetivosPorMarca")
     args = ap.parse_args()
+    funciones = [f.strip() for f in args.funciones.split(",") if f.strip()]
 
     prod_js = script_principal(leer_prod(args.prod))
     hoy = dt.date.fromisoformat(args.hoy)
@@ -180,8 +185,9 @@ def main():
 
     p_antes, p_despues = plantilla_de(args.base), plantilla_de(None)
     with tempfile.TemporaryDirectory() as tmp:
-        antes = correr(armar(p_antes, valores_de_prod(script_principal(p_antes), prod_js), ahora_ms), "antes", tmp)
-        despues = correr(armar(p_despues, valores_de_prod(script_principal(p_despues), prod_js), ahora_ms),
+        antes = correr(armar(p_antes, valores_de_prod(script_principal(p_antes), prod_js), ahora_ms, funciones),
+                       "antes", tmp)
+        despues = correr(armar(p_despues, valores_de_prod(script_principal(p_despues), prod_js), ahora_ms, funciones),
                          "despues", tmp)
 
     errores = [(k, e) for k, v in despues.items() for e in v if e.startswith("ERROR")]
