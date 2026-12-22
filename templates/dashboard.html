@@ -1856,89 +1856,56 @@ function buildPlanAccion(){
   if(!el) return;
   const fmtML=v=>"$ "+Math.round(v).toLocaleString("es-AR")+" M";
   const fmtPesos=v=>"$ "+Math.round(v).toLocaleString("es-AR");
-  const allObjMarcas=Object.keys(OBJETIVOS).filter(k=>Object.keys(OBJETIVOS[k]||{}).length>0);
-  const marcasFiltro=STATE.marca==="todas"?allObjMarcas:(OBJETIVOS[STATE.marca]?[STATE.marca]:[]);
-  if(!marcasFiltro.length){el.innerHTML="";return;}
-  const ctx=getMesContext(marcasFiltro,allObjMarcas);
-  if(!ctx){el.innerHTML="";return;}
-  const {mensualMeses,allMonths,latestMes,today,y,mo,daysInMonth,isCurrentMonth,
-    daysElapsed,daysRemaining,daysRemainingAnio:daysRemainingAño,
-    currentYear,histByMarca,histTotal,totalObjMes,mesLabel}=ctx;
-  // Compute all per-brand metrics in one pass
-  const brandData=marcasFiltro.map(marca=>{
-    const objMd=OBJETIVOS[marca]&&OBJETIVOS[marca][latestMes];
-    const targetPonderado=objMd?objMd.obj_fac:0;
-    const rrMes=MENSUAL.find(r=>r.mes===latestMes&&r.m===marca);
-    const realMes=rrMes?rrMes.fac:0,ordMes=rrMes?rrMes.ord:0;
-    const faltaMes=Math.max(0,targetPonderado-realMes);
-    const pctMes=targetPonderado>0?realMes/targetPonderado:0;
-    const ritmoNecesario=daysRemaining>0?faltaMes/daysRemaining:0;
-    const ritmoActual=daysElapsed>0?realMes/daysElapsed:0;
-    const brechaRitmo=ritmoNecesario-ritmoActual;
-    const pctBrecha=ritmoActual>0?brechaRitmo/ritmoActual:0;
-    const ordDia=daysElapsed>0?ordMes/daysElapsed:0;
-    const ticketActual=ordMes>0?(realMes*1e6)/ordMes:0;
-    // Revenue gap per day: how much the brand needs to generate PER DAY just to cover the remaining gap
-    // Always positive when faltaMes > 0. Independent of current pace (brechaRitmo can be negative).
-    const revenueGapDia=daysRemaining>0?faltaMes*1e6/daysRemaining:0;
-    const ordenesExtraDia=ticketActual>0&&daysRemaining>0?revenueGapDia/ticketActual:0;
-    const deltaTicket=ordDia>0&&daysRemaining>0?revenueGapDia/ordDia:0;
-    const yearMonths=allMonths.filter(m=>m.startsWith(currentYear));
-    let objAño=0,realAño=0;
-    yearMonths.forEach(mes=>{
-      const md=OBJETIVOS[marca]&&OBJETIVOS[marca][mes];if(md) objAño+=md.obj_fac;
-      if(mensualMeses.has(mes)){const rr=MENSUAL.find(r=>r.mes===mes&&r.m===marca);if(rr) realAño+=rr.fac;}
-    });
-    const faltaAño=Math.max(0,objAño-realAño);
-    const pctAño=objAño>0?realAño/objAño:0;
-    const ritmoAnual=daysRemainingAño>0?faltaAño/daysRemainingAño:0;
-    return {marca,targetPonderado,realMes,faltaMes,pctMes,ritmoNecesario,ritmoActual,brechaRitmo,pctBrecha,ordDia,ticketActual,ordenesExtraDia,deltaTicket,objAño,realAño,faltaAño,pctAño,ritmoAnual};
-  });
-  // Plan rows (mensual)
-  const paceEsp=Math.round(daysElapsed/daysInMonth*100);
+  // Cuentas en VENTAS_CORE (ventasObjetivos); acá solo se dibuja
+  const v=ventasObjetivos(ventasDatos(), STATE, hoyDatos());
+  if(!v||!v.mes){el.innerHTML="";return;}
+  const {mes:m, anio:a}=v, isCurrentMonth=m.abierto;
+  const mesLabel=MN[m.mo]+" "+String(m.y).slice(2);
+  const paceEsp=Math.round(m.esperado);
   const añoCls=p=>p>=1?"pos":p>=0.85?"":"neg";
   // Marca sin objetivo ni venta en el mes (cerrada): fuera del seguimiento mensual, sigue en la tabla anual
-  const planRows=brandData.filter(d=>d.targetPonderado>0||d.realMes>0).map(d=>{
-    const pctMesPct=Math.round(d.pctMes*100);
+  const planRows=v.porMarca.filter(d=>d.conMes).map(d=>{
+    const dm=d.mes;
+    const pctMesPct=Math.round(dm.pct*100);
     // Estado contra el ritmo esperado si el mes está en curso, contra 100% si está cerrado
     const mesRef=isCurrentMonth?paceEsp:100;
     let body="";
     if(!isCurrentMonth){
-      body=d.pctMes>=1?`<span><b class="pos">Mes cerrado</b> &middot; objetivo cumplido</span>`
-                      :`<span>Mes cerrado &middot; <b class="neg">${fmtML(d.faltaMes)}</b> por debajo del objetivo</span>`;
-    } else if(d.pctMes>=1){
-      body=`<span>Objetivo mensual cumplido &middot; mantener cadencia (<b>${fmtML(d.ritmoActual)}/día</b>)</span>`;
+      body=dm.pct>=1?`<span><b class="pos">Mes cerrado</b> &middot; objetivo cumplido</span>`
+                    :`<span>Mes cerrado &middot; <b class="neg">${fmtML(dm.falta)}</b> por debajo del objetivo</span>`;
+    } else if(dm.pct>=1){
+      body=`<span>Objetivo mensual cumplido &middot; mantener cadencia (<b>${fmtML(dm.ritmoAct)}/día</b>)</span>`;
     } else {
-      const pctBStr=(d.brechaRitmo>0?"+":"")+Math.round(d.pctBrecha*100)+"%";
-      const opA=d.ordenesExtraDia>=0.5?`<b>+${Math.round(d.ordenesExtraDia)} órd/día</b>`:"";
-      const opB=d.deltaTicket>=100?`<b>+${fmtPesos(Math.round(d.deltaTicket/100)*100)}/ticket</b>`:"";
-      body=`<span>Ritmo actual <b>${fmtML(d.ritmoActual)}/día</b></span>
-        <span>Necesario <b class="${d.brechaRitmo>0?"neg":""}">${fmtML(d.ritmoNecesario)}/día</b> (${pctBStr})</span>
+      const pctBStr=(dm.brecha>0?"+":"")+Math.round(dm.pctBrecha*100)+"%";
+      const opA=dm.ordExtraDia>=0.5?`<b>+${Math.round(dm.ordExtraDia)} órd/día</b>`:"";
+      const opB=dm.deltaTicket>=100?`<b>+${fmtPesos(Math.round(dm.deltaTicket/100)*100)}/ticket</b>`:"";
+      body=`<span>Ritmo actual <b>${fmtML(dm.ritmoAct)}/día</b></span>
+        <span>Necesario <b class="${dm.brecha>0?"neg":""}">${fmtML(dm.ritmoNec)}/día</b> (${pctBStr})</span>
         ${opA||opB?`<span>Para cerrar el mes: ${[opA,opB].filter(Boolean).join(" ó ")}</span>`:""}`;
     }
     return `<div class="plan-row">
       <div class="plan-hd">
         <span class="n">${tDot(d.marca)}${d.marca}</span>
         ${tChip(pctMesPct,mesRef)}
-        <span><b class="${tPctCls(pctMesPct,mesRef)}">${pctMesPct}%</b> mensual${isCurrentMonth?` &middot; esperado ${paceEsp}% (día ${daysElapsed}/${daysInMonth})`:""}</span>
-        <span><b class="${añoCls(d.pctAño)}">${(d.pctAño*100).toFixed(0)}%</b> anual</span>
-        ${isCurrentMonth?`<span style="margin-left:auto">${daysRemaining} días restantes</span>`:""}
+        <span><b class="${tPctCls(pctMesPct,mesRef)}">${pctMesPct}%</b> mensual${isCurrentMonth?` &middot; esperado ${paceEsp}% (día ${m.diasTrans}/${m.diasMes})`:""}</span>
+        <span><b class="${añoCls(d.anio.pct)}">${(d.anio.pct*100).toFixed(0)}%</b> anual</span>
+        ${isCurrentMonth?`<span style="margin-left:auto">${m.diasRest} días restantes</span>`:""}
       </div>
       <div class="plan-body">${body}</div>
     </div>`;
   }).join("");
   // Annual summary table
-  const añoRows=brandData.map(d=>`<tr>
+  const añoRows=v.porMarca.map(d=>`<tr>
       <td><span class="t-brand-cell">${tDot(d.marca)}${d.marca}</span></td>
-      <td class="r">${fmtML(d.objAño)}</td>
-      <td class="r strong">${fmtML(d.realAño)}</td>
-      <td class="r strong ${añoCls(d.pctAño)}">${(d.pctAño*100).toFixed(0)}%</td>
-      <td class="r">${d.faltaAño>0&&daysRemainingAño>0?fmtML(d.ritmoAnual)+"/día":'<span class="pos">Cumplido</span>'}</td>
+      <td class="r">${fmtML(d.anio.obj)}</td>
+      <td class="r strong">${fmtML(d.anio.real)}</td>
+      <td class="r strong ${añoCls(d.anio.pct)}">${(d.anio.pct*100).toFixed(0)}%</td>
+      <td class="r">${d.anio.falta>0&&a.diasRest>0?fmtML(d.anio.ritmoNec)+"/día":'<span class="pos">Cumplido</span>'}</td>
     </tr>`).join("");
   el.innerHTML=`
-    <div class="sec-note" style="margin-bottom:4px">${mesLabel} &middot; ${daysElapsed} días transcurridos${isCurrentMonth?" &middot; "+daysRemaining+" días restantes":" &middot; mes cerrado"}</div>
+    <div class="sec-note" style="margin-bottom:4px">${mesLabel} &middot; ${m.diasTrans} días transcurridos${isCurrentMonth?" &middot; "+m.diasRest+" días restantes":" &middot; mes cerrado"}</div>
     ${planRows}
-    <div class="filter-label" style="margin-top:20px">Proyección anual ${YR} &middot; ${daysRemainingAño} días restantes al 31/dic</div>
+    <div class="filter-label" style="margin-top:20px">Proyección anual ${YR} &middot; ${a.diasRest} días restantes al 31/dic</div>
     <div class="table-scroll" style="margin-top:8px"><table class="tbl-flush" style="min-width:480px">
       <thead><tr><th>Marca</th><th class="r">Objetivo</th><th class="r">Real YTD</th><th class="r">%</th><th class="r">Ritmo necesario</th></tr></thead>
       <tbody>${añoRows}</tbody>
