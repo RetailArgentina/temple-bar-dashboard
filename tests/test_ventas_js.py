@@ -302,3 +302,91 @@ def test_locales_rango_sin_objetivos_no_cae_al_anio(tmp_path):
     t = locales({"periodo": "custom", "fromMes": "2025-11", "toMes": "2025-12"}, tmp_path)
     assert t["meses"] == [] and t["filas"] == [] and t["resumen"] is None
     assert t["sinObjetivosPeriodo"] is True and t["desdeObj"] == "2026-11"
+
+
+# ── Objetivos: Plan de acción, Objetivos por marca y Proyección cierre ───────────
+# ventasObjetivos(datos, filtro, hoy): siempre el mes y el año de la fecha de los datos (no
+# miran el período ni nominal/real). Objetivos de prueba: Patagonia ene/nov/dic-26 (y dic-25),
+# Temple solo dic-26, Feriado sin objetivos.
+
+def objetivos(filtro, tmp_path, hoy=HOY, datos="D"):
+    f = json.dumps({"marca": "todas", **filtro})
+    return run_js(f"ventasObjetivos({datos},{f},{hoy})", tmp_path)
+
+
+def test_objetivos_mes_de_referencia_en_curso(tmp_path):
+    o = objetivos({}, tmp_path)
+    assert o["marcas"] == ["Patagonia", "Temple"]            # Feriado no tiene objetivos
+    m = o["mes"]
+    assert {k: m[k] for k in ["mes", "y", "mo", "diasMes", "diasTrans", "diasRest", "abierto"]} == \
+        {"mes": "2026-12", "y": 2026, "mo": 12, "diasMes": 31, "diasTrans": 20, "diasRest": 11, "abierto": True}
+    assert m["esperado"] == pytest.approx(20 / 31 * 100)
+    assert o["anio"]["anio"] == "2026" and o["anio"]["diasRest"] == 11
+    assert o["anio"]["esperado"] == pytest.approx(353 / 365 * 100)   # 01/01 → 20/12 a las 0 h
+
+
+def test_objetivos_por_marca_mes_y_anio(tmp_path):
+    o = objetivos({}, tmp_path)
+    p, t = o["porMarca"]
+    assert p["marca"] == "Patagonia" and p["conMes"] is True
+    pm = p["mes"]
+    assert (pm["obj"], pm["real"], pm["ord"], pm["falta"]) == (120, 70, 700, 50)
+    assert pm["pct"] == pytest.approx(70 / 120)
+    assert pm["ritmoAct"] == pytest.approx(3.5) and pm["ritmoNec"] == pytest.approx(50 / 11)
+    assert pm["brecha"] == pytest.approx(50 / 11 - 3.5) and pm["pctBrecha"] == pytest.approx((50 / 11 - 3.5) / 3.5)
+    assert pm["ordDia"] == 35 and pm["ticket"] == 100000
+    assert pm["ordExtraDia"] == pytest.approx(50e6 / 11 / 100000)
+    assert pm["deltaTicket"] == pytest.approx(50e6 / 11 / 35)
+    pa = p["anio"]
+    assert (pa["obj"], pa["real"], pa["falta"]) == (270, 180, 90)   # ene (sin venta) + nov + dic
+    assert pa["pct"] == pytest.approx(180 / 270) and pa["ritmoNec"] == pytest.approx(90 / 11)
+    assert t["marca"] == "Temple" and (t["mes"]["obj"], t["mes"]["real"]) == (60, 35)
+    # Así está hoy: el real del año suma los meses con objetivo de CUALQUIER marca del filtro
+    # (noviembre entra por Patagonia). Con el filtro en Temple solo cuenta diciembre.
+    assert (t["anio"]["obj"], t["anio"]["real"]) == (60, 90)
+    solo = objetivos({"marca": "Temple"}, tmp_path)
+    assert solo["marcas"] == ["Temple"] and solo["porMarca"][0]["anio"]["real"] == 35
+
+
+def test_objetivos_proyeccion_cierre(tmp_path):
+    pr = objetivos({}, tmp_path)["proyeccion"]
+    assert (pr["obj"], pr["real"], pr["mesesConDatos"]) == (330, 270, 2)
+    assert pr["restoMes"]["mo"] == 12 and pr["restoMes"]["dias"] == 11
+    assert pr["restoMes"]["obj"] == pytest.approx(120 * 11 / 31 + 60 * 11 / 31)
+    assert pr["pendientes"] == {"meses": 1, "obj": 50}          # enero sin datos cuenta al 100%
+    valor = 270 + 180 * 11 / 31 + 50
+    assert pr["valor"] == pytest.approx(valor)
+    assert pr["dif"] == pytest.approx(valor - 330) and pr["pct"] == pytest.approx((valor - 330) / 330 * 100)
+
+
+def test_objetivos_mes_cerrado_el_ultimo_dia(tmp_path):
+    o = objetivos({}, tmp_path, hoy="new Date(2026,11,31)")
+    m = o["mes"]
+    assert (m["abierto"], m["diasTrans"], m["diasRest"], m["esperado"]) == (False, 31, 0, 100)
+    assert o["anio"]["diasRest"] == 0
+    p = o["porMarca"][0]["mes"]
+    assert p["ritmoNec"] == 0 and p["ordExtraDia"] == 0 and p["deltaTicket"] == 0
+    assert p["ritmoAct"] == pytest.approx(70 / 31)
+    assert o["proyeccion"]["restoMes"] == {"mo": 12, "dias": 0, "obj": 0}
+
+
+def test_objetivos_marca_sin_objetivos(tmp_path):
+    f = objetivos({"marca": "Feriado"}, tmp_path)      # cargada pero vacía
+    assert f["marcas"] == ["Feriado"] and f["mes"] is None and f["porMarca"] == [] and f["proyeccion"] is None
+    assert objetivos({"marca": "Otra"}, tmp_path) is None   # sin objetivos cargados
+
+
+def test_objetivos_marca_sin_objetivo_ni_venta_en_el_mes(tmp_path):
+    # Feriado con objetivo solo en noviembre (cerró): queda en el año pero fuera del mes
+    d = 'Object.assign({},D,{OBJETIVOS:Object.assign({},D.OBJETIVOS,{Feriado:{"2026-11":{obj_fac:10,obj_ord:1}}})})'
+    o = objetivos({}, tmp_path, datos=d)
+    fe = [x for x in o["porMarca"] if x["marca"] == "Feriado"][0]
+    assert fe["conMes"] is False and fe["mes"]["obj"] == 0 and fe["anio"]["obj"] == 10
+
+
+def test_objetivos_sin_meses_con_venta(tmp_path):
+    # Objetivos cargados solo para meses sin ventas: sin mes de referencia, pero sí proyección
+    d = 'Object.assign({},D,{OBJETIVOS:{Patagonia:{"2026-01":{obj_fac:50,obj_ord:500}}}})'
+    o = objetivos({}, tmp_path, datos=d)
+    assert o["mes"] is None and o["porMarca"] == []
+    assert o["proyeccion"]["obj"] == 50 and o["proyeccion"]["pendientes"] == {"meses": 1, "obj": 50}
