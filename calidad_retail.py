@@ -98,7 +98,8 @@ def evaluar(datos, errores):
                                 for s in salteadas[:5])
             mas = f" y {len(salteadas) - 5} más" if len(salteadas) > 5 else ""
             anotar("objetivos", "incompleto",
-                   f"{len(salteadas)} filas de la planilla no se pudieron leer: {detalle}{mas}")
+                   (f"{len(salteadas)} filas de la planilla no se pudieron leer" if len(salteadas) > 1
+                    else "1 fila de la planilla no se pudo leer") + f": {detalle}{mas}")
         mes, sin = _marcas_sin_objetivo(datos.get("mensual"), datos.get("objetivos") or {})
         if sin:
             anotar("objetivos", "incompleto", f"{', '.join(sin)} con venta y sin objetivo cargado para {mes}")
